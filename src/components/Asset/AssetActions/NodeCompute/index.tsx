@@ -195,7 +195,7 @@ export default function NodeCompute({
     }
   }
 
-  async function download(index: number, type: string) {
+  async function download(index: number, filename: string) {
     setBusy(true)
     setError('')
     try {
@@ -203,7 +203,7 @@ export default function NodeCompute({
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
-      link.download = `${type}-${index}.${type === 'output' ? 'zip' : 'txt'}`
+      link.download = filename
       link.click()
       setTimeout(() => URL.revokeObjectURL(url), 1000)
     } catch (e) {
@@ -321,7 +321,12 @@ export default function NodeCompute({
               <Button
                 key={result.index}
                 disabled={busy || !signer}
-                onClick={() => download(result.index, result.type)}
+                onClick={() =>
+                  download(
+                    result.index,
+                    result.filename || `${result.type}-${result.index}`
+                  )
+                }
               >
                 Download {result.type}
               </Button>

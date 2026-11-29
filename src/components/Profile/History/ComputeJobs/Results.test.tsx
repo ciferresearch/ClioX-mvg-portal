@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { Provider } from '@oceanprotocol/lib'
 import Results from './Results'
-import { getNodeResult } from '@utils/nodeCompute'
+import { getNodeJob, getNodeResult } from '@utils/nodeCompute'
 import { getAsset } from '@utils/aquarius'
 
 jest.mock('@oceanprotocol/lib', () => ({
@@ -10,6 +10,7 @@ jest.mock('@oceanprotocol/lib', () => ({
 }))
 jest.mock('@utils/nodeCompute', () => ({
   ...jest.requireActual('@utils/nodeCompute'),
+  getNodeJob: jest.fn(),
   getNodeResult: jest.fn()
 }))
 jest.mock('@utils/aquarius', () => ({ getAsset: jest.fn() }))
@@ -65,4 +66,28 @@ test('shows a running Node job without assuming an input DID or completed result
   expect(screen.getByText('Waiting for results...')).toBeInTheDocument()
   expect(getAsset).not.toHaveBeenCalled()
   expect(Provider).not.toHaveBeenCalled()
+})
+
+test('recovers download buttons from job details when history has no file list', async () => {
+  ;(getNodeJob as jest.Mock).mockResolvedValue({
+    results: [
+      { index: 4, type: 'output', filename: 'outputs.tar', filesize: 5 }
+    ]
+  })
+  ;(getNodeResult as jest.Mock).mockResolvedValue(new Blob(['data']))
+  render(<Results job={{ ...job, results: [] }} />)
+  fireEvent.click(await screen.findByRole('button', { name: /outputs.tar/ }))
+  await waitFor(() =>
+    expect(getNodeResult).toHaveBeenCalledWith('engine-full-job', 4, {
+      testSigner: true
+    })
+  )
+})
+
+test('reports when the node has no files for the completed job', async () => {
+  ;(getNodeJob as jest.Mock).mockResolvedValue({ results: [] })
+  render(<Results job={{ ...job, results: [] }} />)
+  expect(
+    await screen.findByText(/returned no downloadable files/)
+  ).toBeInTheDocument()
 })

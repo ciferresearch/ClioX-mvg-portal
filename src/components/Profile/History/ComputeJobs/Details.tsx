@@ -125,7 +125,9 @@ export default function Details({
               content={<Time date={job.dateFinished} isUnix relative />}
             />
           )}
-          <MetaItem title="Job ID" content={<code>{job.jobId}</code>} />
+          <div className={styles.jobId}>
+            <MetaItem title="Job ID" content={<code>{job.jobId}</code>} />
+          </div>
         </div>
       </Modal>
     </>

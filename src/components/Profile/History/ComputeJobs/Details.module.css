@@ -81,6 +81,16 @@
 .meta {
   display: grid;
   gap: var(--spacer);
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   margin-top: calc(var(--spacer) * 1.5);
+}
+
+.jobId {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
+.jobId code {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
