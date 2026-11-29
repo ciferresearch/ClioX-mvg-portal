@@ -25,9 +25,19 @@ const opSepoliaTokens: TokenInfo[] = opSepolia.oceanTokenAddress
 
 export default function PricingFields(): ReactElement {
   const { appConfig, approvedBaseTokens } = useMarketMetadata()
-  const { allowFixedPricing, allowFreePricing, defaultTokenSymbol } = appConfig
+  const {
+    allowFixedPricing,
+    allowFreePricing,
+    defaultTokenSymbol,
+    chainIdsSupported
+  } = appConfig
   const { chain } = useNetwork()
-  const isOpSepolia = chain?.id === OP_SEPOLIA
+  // The wallet can be disconnected or report a different chain while the
+  // publish form is loading. Price the asset for the supported publish chain.
+  const publishChain = chainIdsSupported.includes(chain?.id)
+    ? chain.id
+    : chainIdsSupported[0]
+  const isOpSepolia = publishChain === OP_SEPOLIA
   const tokens = isOpSepolia ? opSepoliaTokens : approvedBaseTokens
   const { values, setFieldValue } = useFormikContext<FormPublishData>()
   const { type, baseToken } = values.pricing
