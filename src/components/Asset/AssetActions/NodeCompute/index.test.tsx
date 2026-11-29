@@ -104,7 +104,7 @@ test('buys only the selected asset from a reviewed quote', async () => {
         purchase: { type: 'fixed' }
       }
     ],
-    charges: [{ label: 'Classifier', amount: '2.5', symbol: 'OCEAN' }]
+    charges: [{ label: 'Classifier', amount: '2.5', symbol: 'credit' }]
   }
   ;(prepareNodePaidCompute as jest.Mock).mockResolvedValue(quote)
   ;(orderNodePaidAsset as jest.Mock).mockResolvedValue('0x1234')
@@ -145,7 +145,7 @@ test('requires successful checks and invalidates them when inputs change', async
 test('requires the user to review both fee currencies before offering paid checkout', async () => {
   ;(prepareNodePaidCompute as jest.Mock).mockResolvedValue({
     charges: [
-      { label: 'Enron classifier', amount: '2.5', symbol: 'OCEAN' },
+      { label: 'Enron classifier', amount: '2.5', symbol: 'credit' },
       { label: 'Maximum compute fee', amount: '5.0', symbol: 'devEURAU' }
     ]
   })
@@ -156,7 +156,7 @@ test('requires the user to review both fee currencies before offering paid check
   const pay = screen.getByRole('button', { name: 'Pay and start compute' })
   expect(pay).toBeDisabled()
   fireEvent.click(screen.getByRole('button', { name: 'Review price' }))
-  expect(await screen.findByText(/2.5 OCEAN/)).toBeInTheDocument()
+  expect(await screen.findByText(/2.5 credit/)).toBeInTheDocument()
   expect(screen.getByText(/5.0 devEURAU/)).toBeInTheDocument()
   expect(pay).toBeEnabled()
   expect(startNodePaidCompute).not.toHaveBeenCalled()

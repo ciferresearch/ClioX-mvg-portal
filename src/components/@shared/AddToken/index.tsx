@@ -5,6 +5,7 @@ import Button from '@shared/atoms/Button'
 import OceanLogo from '@images/logo.svg'
 import styles from './index.module.css'
 import { useNetwork } from 'wagmi'
+import { getTokenDisplaySymbol } from '@utils/tokenDisplay'
 
 const cx = classNames.bind(styles)
 
@@ -59,7 +60,9 @@ export default function AddToken({
         {text || (
           <>
             {'Add '}
-            <span className={styles.symbol}>{symbol}</span>
+            <span className={styles.symbol}>
+              {getTokenDisplaySymbol(symbol)}
+            </span>
             {chain && (
               <>
                 {' ('}

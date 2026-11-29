@@ -4,6 +4,7 @@ import erc20 from '@oceanprotocol/contracts/artifacts/contracts/templates/ERC20T
 import dispenser from '@oceanprotocol/contracts/artifacts/contracts/pools/dispenser/Dispenser.sol/Dispenser.json'
 import { consumeMarketOrderFee, marketFeeAddress } from '../../app.config'
 import { getOceanConfig } from './ocean'
+import { getTokenDisplaySymbol } from './tokenDisplay'
 import {
   NodeFixedRateQuote,
   NodeTokenAmount as Amount,
@@ -360,7 +361,11 @@ async function requestQuote(
       contract.symbol(),
       contract.decimals()
     ])
-    return { label, symbol, amount: utils.formatUnits(cost.amount, decimals) }
+    return {
+      label,
+      symbol: getTokenDisplaySymbol(symbol),
+      amount: utils.formatUnits(cost.amount, decimals)
+    }
   }
   const charges = await Promise.all([
     ...orders.flatMap((order) =>
@@ -556,7 +561,9 @@ async function checkBalances(costs: Amount[], account: string, signer: Signer) {
     const token = nodeToken(address, signer)
     if ((await token.balanceOf(account)).lt(amount))
       throw new Error(
-        `Your wallet has insufficient ${await token.symbol()} to cover this quote.`
+        `Your wallet has insufficient ${getTokenDisplaySymbol(
+          await token.symbol()
+        )} to cover this quote.`
       )
   }
   if ((await signer.getBalance()).isZero())

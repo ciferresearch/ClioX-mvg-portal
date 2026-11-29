@@ -225,7 +225,7 @@ test('quotes the on-chain asset price and the separate escrow fee without sendin
   const quote = await review()
   expect(validateNodeComputeFiles).toHaveBeenCalledTimes(1)
   expect(quote.charges).toEqual([
-    { label: 'Enron dataset', amount: '2.5', symbol: 'OCEAN' },
+    { label: 'Enron dataset', amount: '2.5', symbol: 'credit' },
     { label: 'Maximum compute fee', amount: '5.0', symbol: 'devEURAU' },
     { label: 'New escrow deposit', amount: '5.0', symbol: 'devEURAU' }
   ])

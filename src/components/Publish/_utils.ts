@@ -45,6 +45,7 @@ import axios from 'axios'
 import { ServiceCredential } from 'src/@types/gaia-x/2210/ServiceCredential'
 import { parseEther, parseUnits } from 'ethers/lib/utils'
 import Decimal from 'decimal.js'
+import { OCEAN_DISPLAY_SYMBOL } from '@utils/tokenDisplay'
 import { Contract, ContractTransaction, Signer } from 'ethers'
 
 function getUrlFileExtension(fileUrl: string): string {
@@ -339,7 +340,9 @@ export async function createTokensAndPricing(
   if (type !== 'free' && type !== 'fixed')
     throw new Error('Select Free or Priced before publishing.')
   if (type === 'fixed' && !(price >= 1 && price <= 1000000))
-    throw new Error('Enter a price from 1 to 1,000,000 OCEAN.')
+    throw new Error(
+      `Enter a price from 1 to 1,000,000 ${OCEAN_DISPLAY_SYMBOL}.`
+    )
   if (!nftFactory?.signer || !accountId)
     throw new Error('Connect your publishing wallet and try again.')
 

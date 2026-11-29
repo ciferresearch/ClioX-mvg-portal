@@ -5,6 +5,7 @@ import Fees from './Fees'
 import stylesIndex from './index.module.css'
 import { useFormikContext } from 'formik'
 import { FormPublishData } from '../_types'
+import { OCEAN_DISPLAY_SYMBOL } from '@utils/tokenDisplay'
 
 export default function Fixed({
   approvedBaseTokens,
@@ -20,7 +21,7 @@ export default function Fixed({
     <>
       <FormHelp>
         {isOpSepolia
-          ? 'Set a fixed price in OCEAN for one datatoken.'
+          ? `Set a fixed price in ${OCEAN_DISPLAY_SYMBOL} for one datatoken.`
           : content.info}
       </FormHelp>
 

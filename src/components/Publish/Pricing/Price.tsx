@@ -6,6 +6,7 @@ import styles from './Price.module.css'
 import { FormPublishData } from '../_types'
 import { getFieldContent } from '@utils/form'
 import CoinSelect from './CoinSelect'
+import { getTokenDisplaySymbol } from '@utils/tokenDisplay'
 
 export default function Price({
   approvedBaseTokens,
@@ -43,7 +44,7 @@ export default function Price({
                   approvedBaseTokens?.length > 1 ? (
                     <CoinSelect approvedBaseTokens={approvedBaseTokens} />
                   ) : (
-                    values.pricing?.baseToken?.symbol
+                    getTokenDisplaySymbol(values.pricing?.baseToken?.symbol)
                   )
                 }
                 {...field}

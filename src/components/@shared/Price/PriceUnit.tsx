@@ -2,6 +2,7 @@ import { ReactElement } from 'react'
 import styles from './PriceUnit.module.css'
 import { useUserPreferences } from '@context/UserPreferences'
 import { formatNumber } from '@utils/numbers'
+import { getTokenDisplaySymbol } from '@utils/tokenDisplay'
 
 export default function PriceUnit({
   price,
@@ -29,7 +30,7 @@ export default function PriceUnit({
       ) : (
         <div>
           {Number.isNaN(price) ? '-' : formatNumber(price, locale, decimals)}{' '}
-          <span className={styles.symbol}>{symbol}</span>
+          <span className={styles.symbol}>{getTokenDisplaySymbol(symbol)}</span>
         </div>
       )}
     </div>

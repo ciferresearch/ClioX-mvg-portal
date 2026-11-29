@@ -3,6 +3,7 @@ import { useFormikContext } from 'formik'
 import { ChangeEvent, ReactElement } from 'react'
 import { FormPublishData } from '../_types'
 import styles from './CoinSelect.module.css'
+import { getTokenDisplaySymbol } from '@utils/tokenDisplay'
 
 export default function CoinSelect({
   approvedBaseTokens
@@ -13,7 +14,7 @@ export default function CoinSelect({
 
   const handleBaseTokenSelection = (e: ChangeEvent<HTMLSelectElement>) => {
     const selectedBaseToken = approvedBaseTokens.find(
-      (token) => token.symbol === e.target.value
+      (token) => getTokenDisplaySymbol(token.symbol) === e.target.value
     )
     setFieldValue('pricing.baseToken', selectedBaseToken)
   }
@@ -24,8 +25,10 @@ export default function CoinSelect({
         name="coinselect"
         className={styles.coinSelect}
         type="select"
-        options={approvedBaseTokens?.map((token) => token.symbol)}
-        value={values.pricing?.baseToken?.symbol}
+        options={approvedBaseTokens.map((token) =>
+          getTokenDisplaySymbol(token.symbol)
+        )}
+        value={getTokenDisplaySymbol(values.pricing?.baseToken?.symbol)}
         onChange={handleBaseTokenSelection}
       />
     )

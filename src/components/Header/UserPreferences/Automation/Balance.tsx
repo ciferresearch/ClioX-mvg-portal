@@ -1,6 +1,7 @@
 import { ReactElement } from 'react'
 import { useAutomation } from '../../../../@context/Automation/AutomationProvider'
 import styles from './Balance.module.css'
+import { getTokenDisplaySymbol } from '@utils/tokenDisplay'
 
 export default function Balance(): ReactElement {
   const { balance } = useAutomation()
@@ -23,7 +24,7 @@ export default function Balance(): ReactElement {
             {balance?.approved &&
               Object.keys(balance.approved).map((currency) => (
                 <li key={`automation-balance-${currency}`}>
-                  <span>{currency}</span>:{' '}
+                  <span>{getTokenDisplaySymbol(currency)}</span>:{' '}
                   {Number(balance.approved[currency]).toFixed(4)}
                 </li>
               ))}
