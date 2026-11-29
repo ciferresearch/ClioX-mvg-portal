@@ -9,6 +9,7 @@ export interface NodeComputeService {
   type: string
   serviceEndpoint: string
   datatokenAddress: string
+  timeout?: number
   files?: string
   compute?: {
     publisherTrustedAlgorithms?: {
@@ -40,7 +41,12 @@ export interface NodeComputeAsset {
     nft?: { state: number; owner?: string }
     stats?: {
       datatokenAddress: string
-      prices?: { type: string; price: string }[]
+      prices?: {
+        type: string
+        price: string
+        contract?: string
+        exchangeId?: string
+      }[]
     }[]
   }
 }
@@ -49,7 +55,12 @@ export interface NodeEnvironment {
   id: string
   description: string
   features?: { computeJobs?: boolean }
-  fees?: Record<string, unknown[]>
+  maxJobs?: number
+  minJobDuration?: number
+  maxJobDuration?: number
+  consumerAddress?: string
+  resources?: { id: string; min: number; max: number }[]
+  fees?: Record<string, { feeToken: string }[]>
   free?: {
     maxJobs: number
     minJobDuration: number
@@ -75,6 +86,7 @@ export interface NodeJob {
     clioxChainId?: number
     clioxDatasetDids?: string
     clioxAlgorithmDid?: string
+    clioxCheckoutId?: string
     cliox?: { chainId?: number; datasetDids?: string[]; algorithmDid?: string }
   }
   terminationDetails?: { exitCode?: number }
@@ -94,6 +106,12 @@ export const isNodeJobSuccessful = (
 ): boolean =>
   [70, 71].includes(job.status) && job.terminationDetails?.exitCode === 0
 
+export class NodeHttpError extends Error {
+  constructor(public status: number, body: string) {
+    super(`AgrospAI (${status}): ${body}`)
+  }
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), 45000)
@@ -103,11 +121,27 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
       signal: controller.signal
     })
     if (!response.ok)
-      throw new Error(`AgrospAI (${response.status}): ${await response.text()}`)
+      throw new NodeHttpError(response.status, await response.text())
     return response
   } finally {
     clearTimeout(timer)
   }
+}
+
+export async function postNodeCompute<T>(
+  endpoint: 'initializeCompute' | 'compute' | 'freeCompute' | 'fileInfo',
+  payload: object
+): Promise<T> {
+  const response = await request(`/api/services/${endpoint}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+  return response.json()
+}
+
+export function isPaidNodeRoom(env: NodeEnvironment): boolean {
+  return env.maxJobs > 0 && !!env.fees?.[OP_SEPOLIA]?.length
 }
 
 export async function getNodeEnvironments(): Promise<NodeEnvironment[]> {
@@ -118,7 +152,8 @@ export async function getNodeEnvironments(): Promise<NodeEnvironment[]> {
     throw new Error('Invalid compute environment response')
   return result.filter(
     (env: NodeEnvironment) =>
-      env.features?.computeJobs !== false && env.free?.maxJobs > 0
+      env.features?.computeJobs !== false &&
+      (env.free?.maxJobs > 0 || isPaidNodeRoom(env))
   )
 }
 
@@ -151,24 +186,34 @@ export async function getNodeComputeAsset(
   }
 }
 
+export function getNodeAssetPrices(asset: NodeComputeAsset) {
+  return (
+    asset.indexedMetadata?.stats?.find(
+      (stat) =>
+        stat.datatokenAddress.toLowerCase() ===
+        computeService(asset).datatokenAddress.toLowerCase()
+    )?.prices || []
+  )
+}
+
 function requireFreeAsset(asset: NodeComputeAsset): void {
-  const service = computeService(asset)
-  const prices = asset.indexedMetadata?.stats?.find(
-    (stat) =>
-      stat.datatokenAddress.toLowerCase() ===
-      service.datatokenAddress.toLowerCase()
-  )?.prices
   // Never interpret missing pricing as permission to consume a paid asset for free.
   if (
-    !prices?.some(
+    !getNodeAssetPrices(asset).some(
       (price) => price.type === 'dispenser' && Number(price.price) === 0
     )
   )
     throw new Error(
-      `${asset.id}: free asset pricing could not be verified. Paid asset ordering is not supported by this free room flow.`
+      `${asset.id}: free asset pricing could not be verified. Select Paid compute to order a priced asset.`
     )
   if (![0, 4].includes(asset.indexedMetadata?.nft?.state))
     throw new Error(`${asset.id}: asset is not available for consumption.`)
+}
+
+export interface NodeComputeInput {
+  documentId: string
+  serviceId: string
+  transferTxId?: string
 }
 
 export interface NodeComputePlan {
@@ -176,8 +221,25 @@ export interface NodeComputePlan {
   maxJobDuration: number
   queueMaxWaitTime: number
   resources: { id: string; amount: number }[]
-  datasets: { documentId: string; serviceId: string }[]
-  algorithm: { documentId: string; serviceId: string }
+  datasets: NodeComputeInput[]
+  algorithm: NodeComputeInput
+}
+
+export async function validateNodeComputeFiles(assets: NodeComputeAsset[]) {
+  await Promise.all(
+    assets.map(async (asset) => {
+      const files = await postNodeCompute('fileInfo', {
+        did: asset.id,
+        serviceId: computeService(asset).id,
+        checksum: true
+      })
+      try {
+        assertNodeFileInfo(files)
+      } catch (e) {
+        throw new Error(`${asset.id}: ${e.message}`)
+      }
+    })
+  )
 }
 
 export async function prepareNodeCompute(
@@ -201,7 +263,7 @@ export async function prepareNodeCompute(
   requireFreeAsset(dataset)
   requireFreeAsset(algorithm)
   const environment = environments.find((env) => env.id === environmentId)
-  if (!environment?.free)
+  if (!(environment?.free?.maxJobs > 0))
     throw new Error('The selected free compute room is unavailable.')
   if (
     !Number.isInteger(duration) ||
@@ -215,25 +277,7 @@ export async function prepareNodeCompute(
   const datasetService = computeService(dataset)
   const algorithmService = computeService(algorithm)
   // A missing index entry or undecryptable file must fail before asking for a signature.
-  await Promise.all(
-    [dataset, algorithm].map(async (asset) => {
-      const response = await request('/api/services/fileInfo', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          did: asset.id,
-          serviceId: computeService(asset).id,
-          checksum: true
-        })
-      })
-      const files = await response.json()
-      try {
-        assertNodeFileInfo(files)
-      } catch (e) {
-        throw new Error(`${asset.id}: ${e.message}`)
-      }
-    })
-  )
+  await validateNodeComputeFiles([dataset, algorithm])
   const trusted = datasetService.compute
   if (
     !trusted?.publisherTrustedAlgorithms?.length &&
@@ -256,7 +300,7 @@ export async function prepareNodeCompute(
   }
 }
 
-async function signedCommand(signer: Signer, command: string) {
+export async function signedCommand(signer: Signer, command: string) {
   const consumerAddress = await signer.getAddress()
   const nonce = Date.now().toString()
   // This is the signature contract of the deployed AgrospAI OE Node.

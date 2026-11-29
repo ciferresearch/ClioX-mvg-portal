@@ -1,4 +1,4 @@
-import { ReactElement, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useRef, useState } from 'react'
 import { Signer } from 'ethers'
 import { useNetwork } from 'wagmi'
 import Button from '@shared/atoms/Button'
@@ -8,6 +8,7 @@ import {
   NodeEnvironment,
   NodeJob,
   getNodeEnvironments,
+  isPaidNodeRoom,
   prepareNodeCompute,
   startNodeCompute,
   getNodeJob,
@@ -17,16 +18,25 @@ import {
   isNodeJobTerminal,
   isNodeJobSuccessful
 } from '@utils/nodeCompute'
+import {
+  NodePaidComputeQuote,
+  prepareNodePaidCompute,
+  startNodePaidCompute
+} from '@utils/nodePaidCompute'
 import styles from './index.module.css'
 
 export default function NodeCompute({
   asset,
   signer,
-  accountId
+  accountId,
+  walletSigner,
+  walletAccountId
 }: {
   asset: AssetExtended
   signer: Signer
   accountId: string
+  walletSigner?: Signer
+  walletAccountId?: string
 }): ReactElement {
   const { chain } = useNetwork()
   const [dataset, setDataset] = useState('')
@@ -39,11 +49,23 @@ export default function NodeCompute({
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
   const [checked, setChecked] = useState(false)
-  const storageKey = `cliox-op-compute:${accountId?.toLowerCase()}`
+  const isPriced = asset.stats?.price?.value > 0
+  const [mode, setMode] = useState<'free' | 'paid'>(() =>
+    isPriced ? 'paid' : 'free'
+  )
+  const [quote, setQuote] = useState<NodePaidComputeQuote>()
+  const submitting = useRef(false)
+  const activeSigner = mode === 'paid' ? walletSigner : signer
+  const activeAccount = mode === 'paid' ? walletAccountId : accountId
+  const storageKey = `cliox-op-compute:${activeAccount?.toLowerCase()}`
   const running = job && !isNodeJobTerminal(job)
   const jobId = job?.jobId
   const terminal = job ? isNodeJobTerminal(job) : false
   const room = environments.find((env) => env.id === environmentId)
+  const eligibleRooms = environments.filter((env) =>
+    mode === 'paid' ? isPaidNodeRoom(env) : !!env.free
+  )
+  const limits = mode === 'paid' ? room : room?.free
 
   useEffect(() => {
     setDataset(asset.metadata.type === 'dataset' ? asset.id : '')
@@ -57,11 +79,12 @@ export default function NodeCompute({
       .then((envs) => {
         if (!active) return
         setEnvironments(envs)
-        setEnvironmentId(envs[0]?.id || '')
-        if (envs[0]?.free)
-          setDuration(Math.min(300, envs[0].free.maxJobDuration))
-        if (!envs.length)
-          setError('AgrospAI has no available free compute room.')
+        if (!envs.some((env) => env.free?.maxJobs > 0)) {
+          if (envs.some(isPaidNodeRoom)) setMode('paid')
+        } else if (!envs.some(isPaidNodeRoom)) {
+          setMode('free')
+        }
+        if (!envs.length) setError('AgrospAI has no available compute room.')
       })
       .catch((e) => active && setError(e.message))
     return () => {
@@ -70,9 +93,21 @@ export default function NodeCompute({
   }, [])
 
   useEffect(() => {
+    const first = environments.find((env) =>
+      mode === 'paid' ? isPaidNodeRoom(env) : !!env.free
+    )
+    setEnvironmentId(first?.id || '')
+    const limits = mode === 'paid' ? first : first?.free
+    if (limits)
+      setDuration(
+        Math.max(limits.minJobDuration, Math.min(300, limits.maxJobDuration))
+      )
+  }, [environments, mode])
+
+  useEffect(() => {
     setJob(undefined)
     setMessage('')
-    if (!accountId) return
+    if (!activeAccount) return
     let active = true
     try {
       const jobId = localStorage.getItem(storageKey)
@@ -88,7 +123,7 @@ export default function NodeCompute({
     return () => {
       active = false
     }
-  }, [accountId, storageKey])
+  }, [activeAccount, storageKey])
 
   useEffect(() => {
     if (!jobId || terminal) return
@@ -120,7 +155,7 @@ export default function NodeCompute({
     setBusy(true)
     setError('')
     try {
-      const jobs = await getNodeJobs(accountId)
+      const jobs = await getNodeJobs(activeAccount)
       if (!jobs.length)
         throw new Error('No AgrospAI compute jobs found for this wallet.')
       setJob(jobs[0])
@@ -141,7 +176,7 @@ export default function NodeCompute({
     setBusy(true)
     setError('')
     try {
-      await stopNodeCompute(jobId, signer)
+      await stopNodeCompute(jobId, activeSigner)
       setJob(await getNodeJob(jobId))
       setMessage('Stop requested. Waiting for AgrospAI to confirm termination.')
     } catch (e) {
@@ -153,32 +188,68 @@ export default function NodeCompute({
 
   useEffect(() => {
     setChecked(false)
-  }, [dataset, algorithm, environmentId, duration])
+    setQuote(undefined)
+  }, [
+    dataset,
+    algorithm,
+    environmentId,
+    duration,
+    mode,
+    activeAccount,
+    chain?.id
+  ])
 
   async function submit(start: boolean) {
+    if (submitting.current) return
+    submitting.current = true
     setBusy(true)
     setError('')
-    setMessage('Checking indexed assets, free pricing and encrypted files…')
+    setMessage(
+      mode === 'paid'
+        ? 'Checking assets and requesting a quote…'
+        : 'Checking indexed assets, free pricing and encrypted files…'
+    )
     try {
-      const plan = await prepareNodeCompute(
-        dataset.trim(),
-        algorithm.trim(),
-        environmentId,
-        duration
-      )
-      setChecked(true)
-      if (!start) {
-        setMessage(
-          'File and pricing checks passed. AgrospAI will enforce credentials and algorithm permissions when starting the job.'
+      let submitted: NodeJob
+      if (mode === 'paid') {
+        if (!activeSigner || chain?.id !== OP_SEPOLIA)
+          throw new Error('Connect your wallet on OP Sepolia.')
+        if (!start) {
+          const review = await prepareNodePaidCompute(
+            dataset.trim(),
+            algorithm.trim(),
+            environmentId,
+            duration,
+            activeSigner
+          )
+          setQuote(review)
+          setMessage('Review the quote before paying and starting compute.')
+          return
+        }
+        if (!quote) return
+        submitted = await startNodePaidCompute(quote, activeSigner, setMessage)
+      } else {
+        const plan = await prepareNodeCompute(
+          dataset.trim(),
+          algorithm.trim(),
+          environmentId,
+          duration
         )
-        return
+        setChecked(true)
+        if (!start) {
+          setMessage(
+            'File and pricing checks passed. AgrospAI will enforce credentials and algorithm permissions when starting the job.'
+          )
+          return
+        }
+        if (!activeSigner || chain?.id !== OP_SEPOLIA)
+          throw new Error('Connect your wallet on OP Sepolia.')
+        setMessage(
+          'Confirm the compute request signature in your wallet. No payment transaction is required for this free room.'
+        )
+        submitted = await startNodeCompute(plan, activeSigner)
       }
-      if (!signer || chain?.id !== OP_SEPOLIA)
-        throw new Error('Connect your wallet on OP Sepolia.')
-      setMessage(
-        'Confirm the compute request signature in your wallet. No payment transaction is required for this free room.'
-      )
-      const submitted = await startNodeCompute(plan, signer)
+      setQuote(undefined)
       setJob(submitted)
       try {
         localStorage.setItem(storageKey, submitted.jobId)
@@ -188,9 +259,11 @@ export default function NodeCompute({
       setMessage('Compute request accepted by AgrospAI.')
     } catch (e) {
       setChecked(false)
+      setQuote(undefined)
       setMessage('')
       setError(e.message)
     } finally {
+      submitting.current = false
       setBusy(false)
     }
   }
@@ -199,7 +272,7 @@ export default function NodeCompute({
     setBusy(true)
     setError('')
     try {
-      const blob = await getNodeResult(job.jobId, index, signer)
+      const blob = await getNodeResult(job.jobId, index, activeSigner)
       const url = URL.createObjectURL(blob)
       const link = document.createElement('a')
       link.href = url
@@ -216,11 +289,24 @@ export default function NodeCompute({
   return (
     <section className={styles.compute} aria-label="AgrospAI compute">
       <h3>Compute with AgrospAI</h3>
-      <p>
-        Run free OP Sepolia assets in AgrospAI’s free compute room. Paid assets
-        and paid compute are not available in this flow.
-      </p>
       <fieldset disabled={busy || !!running}>
+        <label htmlFor="node-compute-mode">Compute type</label>
+        <select
+          id="node-compute-mode"
+          value={mode}
+          onChange={(e) => {
+            setMode(e.target.value === 'paid' ? 'paid' : 'free')
+            setError('')
+            setMessage('')
+          }}
+        >
+          <option value="free" disabled={!environments.some((env) => env.free)}>
+            Free compute
+          </option>
+          <option value="paid" disabled={!environments.some(isPaidNodeRoom)}>
+            Paid compute
+          </option>
+        </select>
         <label htmlFor="node-dataset">Dataset DID</label>
         <input
           id="node-dataset"
@@ -239,11 +325,24 @@ export default function NodeCompute({
         <select
           id="node-room"
           value={environmentId}
-          onChange={(e) => setEnvironmentId(e.target.value)}
+          onChange={(e) => {
+            const selected = eligibleRooms.find(
+              (env) => env.id === e.target.value
+            )
+            const bounds = mode === 'paid' ? selected : selected?.free
+            if (bounds)
+              setDuration(
+                Math.max(
+                  bounds.minJobDuration,
+                  Math.min(duration, bounds.maxJobDuration)
+                )
+              )
+            setEnvironmentId(e.target.value)
+          }}
         >
-          {environments.map((env) => (
+          {eligibleRooms.map((env) => (
             <option key={env.id} value={env.id}>
-              {env.description} — free
+              {env.description}
             </option>
           ))}
         </select>
@@ -251,8 +350,8 @@ export default function NodeCompute({
         <input
           id="node-duration"
           type="number"
-          min={room?.free?.minJobDuration}
-          max={room?.free?.maxJobDuration}
+          min={limits?.minJobDuration}
+          max={limits?.maxJobDuration}
           value={duration}
           onChange={(e) => setDuration(Number(e.target.value))}
         />
@@ -266,30 +365,56 @@ export default function NodeCompute({
           </p>
         )}
       </fieldset>
+      {quote && (
+        <div>
+          <h4>Paid compute quote</h4>
+          <ul>
+            {quote.charges.map(({ label, amount, symbol }, index) => (
+              <li key={index}>
+                {label} · {amount} {symbol}
+              </li>
+            ))}
+          </ul>
+          <p>
+            The deposit funds the maximum compute fee. Network gas is separate.
+          </p>
+        </div>
+      )}
       <div className={styles.buttons}>
-        <Button disabled={busy || !accountId} onClick={recover}>
+        <Button disabled={busy || !activeAccount} onClick={recover}>
           Load latest job
         </Button>
         <Button
-          disabled={busy || !!running || !dataset || !algorithm || !room}
+          disabled={
+            busy ||
+            !!running ||
+            !dataset ||
+            !algorithm ||
+            !room ||
+            (mode === 'paid' && (!activeSigner || chain?.id !== OP_SEPOLIA))
+          }
           onClick={() => submit(false)}
         >
-          Check assets
+          {mode === 'paid' ? 'Review price' : 'Check assets'}
         </Button>
         <Button
           style="primary"
           disabled={
-            busy || !!running || !checked || !signer || chain?.id !== OP_SEPOLIA
+            busy ||
+            !!running ||
+            (mode === 'paid' ? !quote : !checked) ||
+            !activeSigner ||
+            chain?.id !== OP_SEPOLIA
           }
           onClick={() => submit(true)}
         >
-          Start free compute
+          {mode === 'paid' ? 'Pay and start compute' : 'Start free compute'}
         </Button>
       </div>
-      {!signer && (
+      {!activeSigner && (
         <p>Connect your wallet to start compute and download results.</p>
       )}
-      {signer && chain?.id !== OP_SEPOLIA && (
+      {activeSigner && chain?.id !== OP_SEPOLIA && (
         <p>Switch your wallet to OP Sepolia to start compute.</p>
       )}
       {message && <p role="status">{message}</p>}
@@ -303,7 +428,7 @@ export default function NodeCompute({
             {job.statusText} ({job.status})
           </p>
           {running && (
-            <Button disabled={busy || !signer} onClick={stop}>
+            <Button disabled={busy || !activeSigner} onClick={stop}>
               Stop job
             </Button>
           )}
@@ -320,7 +445,7 @@ export default function NodeCompute({
             {job.results?.map((result) => (
               <Button
                 key={result.index}
-                disabled={busy || !signer}
+                disabled={busy || !activeSigner}
                 onClick={() =>
                   download(
                     result.index,

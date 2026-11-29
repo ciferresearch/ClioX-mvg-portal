@@ -192,6 +192,8 @@ export default function AssetActions({
             asset={asset}
             accountId={accountIdToUse}
             signer={signerToUse}
+            walletAccountId={accountId}
+            walletSigner={signer}
           />
         ) : (
           <p>

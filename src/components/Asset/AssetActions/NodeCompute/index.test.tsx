@@ -6,6 +6,10 @@ import {
   prepareNodeCompute,
   startNodeCompute
 } from '@utils/nodeCompute'
+import {
+  prepareNodePaidCompute,
+  startNodePaidCompute
+} from '@utils/nodePaidCompute'
 
 jest.mock('wagmi', () => ({ useNetwork: () => ({ chain: { id: 11155420 } }) }))
 jest.mock('@utils/nodeCompute', () => ({
@@ -13,6 +17,10 @@ jest.mock('@utils/nodeCompute', () => ({
   getNodeEnvironments: jest.fn(),
   prepareNodeCompute: jest.fn(),
   startNodeCompute: jest.fn()
+}))
+jest.mock('@utils/nodePaidCompute', () => ({
+  prepareNodePaidCompute: jest.fn(),
+  startNodePaidCompute: jest.fn()
 }))
 const asset = {
   id: `did:op:${'b'.repeat(64)}`,
@@ -26,13 +34,25 @@ beforeEach(() => {
     {
       id: 'room',
       description: 'AgrospAI CPU',
-      free: { minJobDuration: 10, maxJobDuration: 600 }
+      free: { maxJobs: 2, minJobDuration: 10, maxJobDuration: 600 },
+      maxJobs: 2,
+      minJobDuration: 60,
+      maxJobDuration: 3600,
+      fees: { 11155420: [{ feeToken: 'test-token' }] }
     }
   ])
 })
 
 async function setup() {
-  render(<NodeCompute asset={asset} signer={{} as Signer} accountId="0x123" />)
+  render(
+    <NodeCompute
+      asset={asset}
+      signer={{} as Signer}
+      accountId="0x123"
+      walletSigner={{} as Signer}
+      walletAccountId="0x456"
+    />
+  )
   await screen.findByRole('option', { name: /AgrospAI CPU/ })
   fireEvent.change(screen.getByLabelText('Dataset DID'), {
     target: { value: dataset }
@@ -51,6 +71,30 @@ test('requires successful checks and invalidates them when inputs change', async
   })
   expect(start).toBeDisabled()
   expect(startNodeCompute).not.toHaveBeenCalled()
+})
+
+test('requires the user to review both fee currencies before offering paid checkout', async () => {
+  ;(prepareNodePaidCompute as jest.Mock).mockResolvedValue({
+    charges: [
+      { label: 'Enron classifier', amount: '2.5', symbol: 'OCEAN' },
+      { label: 'Maximum compute fee', amount: '5.0', symbol: 'devEURAU' }
+    ]
+  })
+  await setup()
+  fireEvent.change(screen.getByLabelText('Compute type'), {
+    target: { value: 'paid' }
+  })
+  const pay = screen.getByRole('button', { name: 'Pay and start compute' })
+  expect(pay).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Review price' }))
+  expect(await screen.findByText(/2.5 OCEAN/)).toBeInTheDocument()
+  expect(screen.getByText(/5.0 devEURAU/)).toBeInTheDocument()
+  expect(pay).toBeEnabled()
+  expect(startNodePaidCompute).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Maximum runtime (seconds)'), {
+    target: { value: '120' }
+  })
+  expect(pay).toBeDisabled()
 })
 
 test('displays index failure before requesting a wallet signature', async () => {
