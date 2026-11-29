@@ -114,23 +114,25 @@ const validationPolicies = {
 }
 
 const validationPricing = {
-  type: Yup.string()
-    .matches(/fixed|free/g, { excludeEmptyString: true })
-    .required('Required'),
+  type: Yup.string().oneOf(['fixed', 'free']).required('Required'),
   // https://github.com/jquense/yup#mixedwhenkeys-string--arraystring-builder-object--value-schema-schema-schema
 
-  price: Yup.number()
-    .min(1, (param: { min: number }) => `Must be more or equal to ${param.min}`)
-    .max(
-      1000000,
-      (param: { max: number }) => `Must be less than or equal to ${param.max}`
-    )
-    .test(
-      'maxDigitsAfterDecimal',
-      `Must have maximum ${MAX_DECIMALS} decimal digits`,
-      (param) => getMaxDecimalsValidation(MAX_DECIMALS).test(param?.toString())
-    )
-    .required('Required')
+  price: Yup.number().when('type', {
+    is: 'fixed',
+    then: Yup.number()
+      .min(1, 'Must be at least 1')
+      .max(
+        1000000,
+        (param: { max: number }) => `Must be less than or equal to ${param.max}`
+      )
+      .test(
+        'maxDigitsAfterDecimal',
+        `Must have maximum ${MAX_DECIMALS} decimal digits`,
+        (param) =>
+          getMaxDecimalsValidation(MAX_DECIMALS).test(param?.toString())
+      )
+      .required('Required')
+  })
 }
 
 // TODO: make Yup.SchemaOf<FormPublishData> work, requires conditional validation

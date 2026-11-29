@@ -19,13 +19,7 @@ export default function TextAnalysisViz(): ReactElement {
         <div className="bg-gray-50 rounded-lg shadow-sm">
           <VizHub
             data={data}
-            config={{
-              ...TEXT_ANALYSIS_VIZHUB_CONFIG,
-              components: {
-                ...TEXT_ANALYSIS_VIZHUB_CONFIG.components,
-                sentiment: !!data.sentiment?.length
-              }
-            }}
+            config={TEXT_ANALYSIS_VIZHUB_CONFIG}
             useCaseConfig={TEXT_ANALYSIS_CONFIG}
             preferencesNamespace="textAnalysis"
             theme="light"

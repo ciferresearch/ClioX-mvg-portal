@@ -2,27 +2,39 @@ import { ReactElement } from 'react'
 import FormHelp from '@shared/FormInput/Help'
 import Price from './Price'
 import Fees from './Fees'
-import styles from './Fixed.module.css'
 import stylesIndex from './index.module.css'
 import { useFormikContext } from 'formik'
 import { FormPublishData } from '../_types'
 
 export default function Fixed({
   approvedBaseTokens,
-  content
+  content,
+  isOpSepolia
 }: {
   approvedBaseTokens: TokenInfo[]
   content: any
+  isOpSepolia?: boolean
 }): ReactElement {
   const { values } = useFormikContext<FormPublishData>()
   return (
     <>
-      <FormHelp>{content.info}</FormHelp>
+      <FormHelp>
+        {isOpSepolia
+          ? 'Set a fixed price in OCEAN for one datatoken.'
+          : content.info}
+      </FormHelp>
 
       <h4 className={stylesIndex.title}>Price</h4>
 
       <Price approvedBaseTokens={approvedBaseTokens} />
-      <Fees tooltips={content.tooltips} assetPrice={values.pricing.price} />
+      {isOpSepolia ? (
+        <FormHelp>
+          Buyers can order this asset from Paid compute. AgrospAI quotes the
+          compute fee separately.
+        </FormHelp>
+      ) : (
+        <Fees tooltips={content.tooltips} assetPrice={values.pricing.price} />
+      )}
     </>
   )
 }

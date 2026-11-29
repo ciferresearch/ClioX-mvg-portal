@@ -7,6 +7,7 @@ import {
   startNodeCompute
 } from '@utils/nodeCompute'
 import {
+  orderNodePaidAsset,
   prepareNodePaidCompute,
   startNodePaidCompute
 } from '@utils/nodePaidCompute'
@@ -19,6 +20,7 @@ jest.mock('@utils/nodeCompute', () => ({
   startNodeCompute: jest.fn()
 }))
 jest.mock('@utils/nodePaidCompute', () => ({
+  orderNodePaidAsset: jest.fn(),
   prepareNodePaidCompute: jest.fn(),
   startNodePaidCompute: jest.fn()
 }))
@@ -34,10 +36,20 @@ beforeEach(() => {
     {
       id: 'room',
       description: 'AgrospAI CPU',
-      free: { maxJobs: 2, minJobDuration: 10, maxJobDuration: 600 },
+      free: {
+        maxJobs: 2,
+        minJobDuration: 10,
+        maxJobDuration: 600,
+        resources: [{ id: 'cpu', min: 1, max: 1 }]
+      },
       maxJobs: 2,
       minJobDuration: 60,
       maxJobDuration: 3600,
+      resources: [
+        { id: 'cpu', min: 1, max: 2 },
+        { id: 'ram', min: 1, max: 4 },
+        { id: 'disk', min: 1, max: 10 }
+      ],
       fees: { 11155420: [{ feeToken: 'test-token' }] }
     }
   ])
@@ -58,6 +70,63 @@ async function setup() {
     target: { value: dataset }
   })
 }
+
+test('shows paid room resources and runtime instead of the free room limits', async () => {
+  await setup()
+  expect(screen.getByText('Allowed runtime 10–600 seconds')).toBeInTheDocument()
+  fireEvent.change(screen.getByLabelText('Compute type'), {
+    target: { value: 'paid' }
+  })
+  expect(
+    screen.getByRole('option', { name: 'AgrospAI CPU · Paid' })
+  ).toBeInTheDocument()
+  expect(
+    screen.getByText('Allowed runtime 60–3600 seconds')
+  ).toBeInTheDocument()
+  expect(
+    screen.queryByText('Allowed runtime 10–600 seconds')
+  ).not.toBeInTheDocument()
+  expect(screen.getByText('Requested 1 vCPU')).toBeInTheDocument()
+  expect(screen.getByText('Room limit 1–2 vCPU')).toBeInTheDocument()
+  expect(screen.getByText('Room limit 1–4 GiB')).toBeInTheDocument()
+  expect(screen.getByText('Room limit 1–10 GiB')).toBeInTheDocument()
+  expect(
+    screen.getByText('GPU resources are unavailable in this room.')
+  ).toBeInTheDocument()
+})
+
+test('buys only the selected asset from a reviewed quote', async () => {
+  const quote = {
+    orders: [
+      {
+        name: 'Classifier',
+        input: { documentId: asset.id },
+        purchase: { type: 'fixed' }
+      }
+    ],
+    charges: [{ label: 'Classifier', amount: '2.5', symbol: 'OCEAN' }]
+  }
+  ;(prepareNodePaidCompute as jest.Mock).mockResolvedValue(quote)
+  ;(orderNodePaidAsset as jest.Mock).mockResolvedValue('0x1234')
+  await setup()
+  fireEvent.change(screen.getByLabelText('Compute type'), {
+    target: { value: 'paid' }
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Review price' }))
+  fireEvent.click(
+    await screen.findByRole('button', { name: 'Buy access to Classifier' })
+  )
+  expect(
+    await screen.findByRole('link', { name: 'View asset order transaction' })
+  ).toBeInTheDocument()
+  expect(orderNodePaidAsset).toHaveBeenCalledWith(
+    quote,
+    asset.id,
+    expect.anything(),
+    expect.any(Function)
+  )
+  expect(startNodePaidCompute).not.toHaveBeenCalled()
+})
 
 test('requires successful checks and invalidates them when inputs change', async () => {
   ;(prepareNodeCompute as jest.Mock).mockResolvedValue({ datasets: [] })

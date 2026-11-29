@@ -2,7 +2,12 @@ import { ReactElement, useState, useRef, useEffect } from 'react'
 import { Form, Formik } from 'formik'
 import { initialPublishFeedback, initialValues } from './_constants'
 import { useAccountPurgatory } from '@hooks/useAccountPurgatory'
-import { createTokensAndPricing, transformPublishFormToDdo } from './_utils'
+import {
+  createTokensAndPricing,
+  getCreatedTokens,
+  getPublishTransactionError,
+  transformPublishFormToDdo
+} from './_utils'
 import PageHeader from '@shared/Page/PageHeader'
 import Title from './Title'
 import styles from './index.module.css'
@@ -30,6 +35,7 @@ import {
 import { customProviderUrl } from '../../../app.config'
 import { useAccount, useNetwork, useSigner } from 'wagmi'
 import { useAutomation } from '../../@context/Automation/AutomationProvider'
+import type { ContractTransaction } from 'ethers'
 
 export default function PublishPage({
   content
@@ -44,6 +50,7 @@ export default function PublishPage({
   const scrollToRef = useRef()
   const nftFactory = useNftFactory()
   const newAbortController = useAbortController()
+  const tokenCreationTx = useRef<ContractTransaction>()
 
   // This `feedback` state is auto-synced into Formik context under `values.feedback`
   // for use in other components. Syncing defined in ./Steps.tsx child component.
@@ -90,11 +97,21 @@ export default function PublishPage({
       const config = getOceanConfig(chain?.id)
       LoggerInstance.log('[publish] using config: ', config)
 
+      const tx =
+        tokenCreationTx.current ||
+        (await createTokensAndPricing(
+          values,
+          accountIdToUse,
+          config,
+          nftFactory
+        ))
+      tokenCreationTx.current = tx
+      setFeedback((prevState) => ({
+        ...prevState,
+        '1': { ...prevState['1'], txHash: tx.hash }
+      }))
       const { erc721Address, datatokenAddress, txHash } =
-        await createTokensAndPricing(values, accountIdToUse, config, nftFactory)
-
-      const isSuccess = Boolean(erc721Address && datatokenAddress && txHash)
-      if (!isSuccess) throw new Error('No Token created. Please try again.')
+        await getCreatedTokens(tx, nftFactory.contract)
 
       LoggerInstance.log('[publish] createTokensAndPricing tx', txHash)
       LoggerInstance.log('[publish] erc721Address', erc721Address)
@@ -111,17 +128,19 @@ export default function PublishPage({
 
       return { erc721Address, datatokenAddress }
     } catch (error) {
-      LoggerInstance.error('[publish] error', error.message)
-      if (error.message.length > 65) {
-        error.message = 'No Token created. Please try again.'
-      }
+      LoggerInstance.error('[publish] Create tokens failed', error)
+      if (
+        error.receipt?.status === 0 ||
+        (error.code === 'TRANSACTION_REPLACED' && error.cancelled)
+      )
+        tokenCreationTx.current = undefined
 
       setFeedback((prevState) => ({
         ...prevState,
         '1': {
           ...prevState['1'],
           status: 'error',
-          errorMessage: error.message
+          errorMessage: getPublishTransactionError(error)
         }
       }))
     }
@@ -239,6 +258,10 @@ export default function PublishPage({
         newAbortController(),
         ddoEncrypted
       )
+      if (!res)
+        throw new Error(
+          'The metadata transaction was not confirmed by the wallet. Check wallet activity before retrying.'
+        )
       const tx = await res.wait()
       if (!tx?.transactionHash)
         throw new Error(
@@ -279,10 +302,27 @@ export default function PublishPage({
     let _datatokenAddress = datatokenAddress
     let _ddo = ddo
     let _ddoEncrypted = ddoEncrypted
-    let _did = did
+    if (did) return
+    if (
+      tokenCreationTx.current &&
+      tokenCreationTx.current.from.toLowerCase() !==
+        accountIdToUse?.toLowerCase()
+    ) {
+      setFeedback((prev) => ({
+        ...prev,
+        '1': {
+          ...prev['1'],
+          status: 'error',
+          errorMessage: `Reconnect the wallet that created the tokens (${tokenCreationTx.current.from}) to continue.`
+        }
+      }))
+      return
+    }
 
     if (!_erc721Address || !_datatokenAddress) {
-      const { erc721Address, datatokenAddress } = await create(values)
+      const result = await create(values)
+      if (!result) return
+      const { erc721Address, datatokenAddress } = result
       _erc721Address = erc721Address
       _datatokenAddress = datatokenAddress
       setErc721Address(erc721Address)
@@ -290,22 +330,17 @@ export default function PublishPage({
     }
 
     if (!_ddo || !_ddoEncrypted) {
-      const { ddo, ddoEncrypted } = await encrypt(
-        values,
-        _erc721Address,
-        _datatokenAddress
-      )
+      const result = await encrypt(values, _erc721Address, _datatokenAddress)
+      if (!result) return
+      const { ddo, ddoEncrypted } = result
       _ddo = ddo
       _ddoEncrypted = ddoEncrypted
       setDdo(ddo)
       setDdoEncrypted(ddoEncrypted)
     }
 
-    if (!_did) {
-      const { did } = await publish(values, _ddo, _ddoEncrypted)
-      _did = did
-      setDid(did)
-    }
+    const result = await publish(values, _ddo, _ddoEncrypted)
+    if (result) setDid(result.did)
   }
 
   return isInPurgatory && purgatoryData ? null : (

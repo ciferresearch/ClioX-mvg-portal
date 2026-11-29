@@ -1,26 +1,27 @@
-import {
-  BigNumber,
-  Contract,
-  Signer,
-  constants,
-  providers,
-  utils
-} from 'ethers'
+import { BigNumber, Contract, Signer, constants, utils } from 'ethers'
 import type { ProviderFees } from '@oceanprotocol/lib'
 import erc20 from '@oceanprotocol/contracts/artifacts/contracts/templates/ERC20TemplateEnterprise.sol/ERC20TemplateEnterprise.json'
-import exchange from '@oceanprotocol/contracts/artifacts/contracts/pools/fixedRate/FixedRateExchange.sol/FixedRateExchange.json'
 import dispenser from '@oceanprotocol/contracts/artifacts/contracts/pools/dispenser/Dispenser.sol/Dispenser.json'
-import {
-  consumeMarketFixedSwapFee,
-  consumeMarketOrderFee,
-  marketFeeAddress
-} from '../../app.config'
+import { consumeMarketOrderFee, marketFeeAddress } from '../../app.config'
 import { getOceanConfig } from './ocean'
+import {
+  NodeFixedRateQuote,
+  NodeTokenAmount as Amount,
+  oneNodeDatatoken as oneDatatoken,
+  quoteNodeFixedRate,
+  sameNodeAddress as sameAddress
+} from './nodeFixedRate'
+import {
+  nodeToken,
+  approveNodeToken,
+  waitForNodeTransaction
+} from './nodeTokenTransactions'
 import {
   computeService,
   getNodeAssetPrices,
   getNodeComputeAsset,
   getNodeEnvironments,
+  getNodeRequestedResources,
   getNodeJobs,
   isPaidNodeRoom,
   isNodeJobTerminal,
@@ -43,19 +44,9 @@ const escrowAbi = [
   'function deposit(address token, uint256 amount)',
   'function authorize(address token,address payee,uint256 maxLockedAmount,uint256 maxLockSeconds,uint256 maxLockCounts,uint256 expiryTimestamp)'
 ]
-const tokenAbi = [
-  'function symbol() view returns (string)',
-  'function decimals() view returns (uint8)',
-  'function balanceOf(address) view returns (uint256)',
-  'function allowance(address owner,address spender) view returns (uint256)',
-  'function approve(address spender,uint256 amount) returns (bool)'
-]
 const zero = constants.AddressZero
-const oneDatatoken = utils.parseEther('1')
 const isTxHash = (value: unknown): value is string =>
   typeof value === 'string' && utils.isHexString(value, 32)
-const sameAddress = (left?: string, right?: string) =>
-  !!left && !!right && left.toLowerCase() === right.toLowerCase()
 
 interface Payment {
   chainId: number
@@ -76,11 +67,6 @@ interface NodeAssetQuote {
   providerFee?: ProviderFees
 }
 
-interface Amount {
-  token: string
-  amount: BigNumber
-}
-
 interface OrderQuote {
   input: NodeComputeInput
   name: string
@@ -91,9 +77,7 @@ interface OrderQuote {
   providerCost?: Amount
   publisherCost?: Amount
   consumeCost?: Amount
-  purchase?:
-    | { type: 'fixed'; exchangeId: string; price: Amount }
-    | { type: 'free' }
+  purchase?: { type: 'fixed'; quote: NodeFixedRateQuote } | { type: 'free' }
 }
 
 interface Checkout {
@@ -139,9 +123,32 @@ async function walletAccount(signer: Signer): Promise<string> {
   return signer.getAddress()
 }
 
+function assetOrderKey(account: string, input: NodeComputeInput) {
+  const payee = getOceanConfig(OP_SEPOLIA).providerAddress.toLowerCase()
+  return `cliox-order:${account.toLowerCase()}:${payee}:${input.documentId}:${
+    input.serviceId
+  }`
+}
+
+function saveOrder(
+  checkoutKey: string,
+  checkout: Checkout,
+  account: string,
+  input: NodeComputeInput,
+  hash?: string
+) {
+  checkout.orders[input.documentId] = hash
+  saveCheckout(checkoutKey, checkout)
+  const key = assetOrderKey(account, input)
+  if (hash) localStorage.setItem(key, hash)
+  else localStorage.removeItem(key)
+}
+
 async function readOrders(
   checkout: Checkout | undefined,
-  signer: Signer
+  signer: Signer,
+  account: string,
+  plan: NodeComputePlan
 ): Promise<Record<string, string>> {
   if (
     isTxHash(checkout?.escrowTx) &&
@@ -151,7 +158,11 @@ async function readOrders(
       `An escrow transaction is still pending (${checkout.escrowTx}). Check your wallet before retrying.`
     )
   const orders = {}
-  for (const [did, hash] of Object.entries(checkout?.orders || {})) {
+  for (const input of [...plan.datasets, plan.algorithm]) {
+    const did = input.documentId
+    const hash =
+      localStorage.getItem(assetOrderKey(account, input)) ||
+      checkout?.orders?.[did]
     if (!isTxHash(hash)) continue
     const receipt = await signer.provider.getTransactionReceipt(hash)
     if (!receipt)
@@ -161,10 +172,6 @@ async function readOrders(
     if (receipt.status === 1) orders[did] = receipt.transactionHash
   }
   return orders
-}
-
-function swapFee() {
-  return utils.parseEther(consumeMarketFixedSwapFee).div(100)
 }
 
 async function quoteOrder(
@@ -235,7 +242,7 @@ async function quoteOrder(
   }
   if (balance.gte(oneDatatoken)) return order
 
-  const prices = getNodeAssetPrices(asset)
+  const prices = getNodeAssetPrices(asset, order.datatoken)
   const free = prices.find(
     (price) =>
       price.type === 'dispenser' &&
@@ -255,48 +262,18 @@ async function quoteOrder(
     }
   }
 
-  const fixed = prices.find(
-    (price) =>
-      price.type === 'fixedrate' &&
-      sameAddress(price.contract, config.fixedRateExchangeAddress) &&
-      isTxHash(price.exchangeId)
-  )
-  if (!fixed)
-    throw new Error(
-      `No supported datatoken purchase is available for ${order.name}.`
-    )
-  const fre = new Contract(
-    config.fixedRateExchangeAddress,
-    exchange.abi,
+  const fixed = await quoteNodeFixedRate(
+    asset,
+    order.datatoken,
+    order.datatoken,
     signer
   )
-  const listing = await fre.getExchange(fixed.exchangeId)
-  if (
-    !listing.active ||
-    !sameAddress(listing.datatoken, order.datatoken) ||
-    !listing.dtSupply.gte(oneDatatoken)
-  )
-    throw new Error(
-      `The fixed-price exchange for ${order.name} is unavailable.`
-    )
-  const price = await fre.calcBaseInGivenOutDT(
-    fixed.exchangeId,
-    oneDatatoken,
-    swapFee()
-  )
-  return {
-    ...order,
-    purchase: {
-      type: 'fixed',
-      exchangeId: fixed.exchangeId,
-      price: { token: listing.baseToken, amount: price.baseTokenAmount }
-    }
-  }
+  return { ...order, purchase: { type: 'fixed', quote: fixed } }
 }
 
 function orderCosts(order: OrderQuote): Amount[] {
   return [
-    order.purchase?.type === 'fixed' ? order.purchase.price : undefined,
+    order.purchase?.type === 'fixed' ? order.purchase.quote : undefined,
     order.providerCost,
     order.publisherCost,
     order.consumeCost
@@ -378,7 +355,7 @@ async function requestQuote(
     amount: amount.gt(available) ? amount.sub(available) : constants.Zero
   }
   const display = async (label: string, cost: Amount) => {
-    const contract = new Contract(cost.token, tokenAbi, signer)
+    const contract = nodeToken(cost.token, signer)
     const [symbol, decimals] = await Promise.all([
       contract.symbol(),
       contract.decimals()
@@ -449,9 +426,7 @@ export async function prepareNodePaidCompute(
     environment: room.id,
     maxJobDuration: duration,
     queueMaxWaitTime: 0,
-    resources: room.resources
-      .filter(({ min }) => min > 0)
-      .map(({ id, min }) => ({ id, amount: min })),
+    resources: getNodeRequestedResources(room, 'paid'),
     datasets: [
       { documentId: dataset.id, serviceId: computeService(dataset).id }
     ],
@@ -464,14 +439,27 @@ export async function prepareNodePaidCompute(
     'cliox-paid',
     account.toLowerCase(),
     room.id,
-    dataset.id,
     plan.datasets[0].serviceId,
-    algorithm.id,
     plan.algorithm.serviceId
   ].join(':')
   await validateNodeComputeFiles(assets)
-  const orders = await readOrders(readCheckout(checkoutKey), signer)
+  const orders = await readOrders(
+    readCheckout(checkoutKey),
+    signer,
+    account,
+    plan
+  )
   return requestQuote(assets, plan, token, account, signer, checkoutKey, orders)
+}
+
+function ensureOrderPrice(reviewed: OrderQuote, fresh: OrderQuote) {
+  const caps = totals(orderCosts(reviewed))
+  for (const [token, amount] of totals(orderCosts(fresh))) {
+    if (amount.gt(caps.get(token) || constants.Zero))
+      throw new Error(
+        `The price for ${fresh.name} changed. Review the updated quote before paying.`
+      )
+  }
 }
 
 function ensurePrice(
@@ -487,38 +475,9 @@ function ensurePrice(
     throw new Error(
       'The compute quote changed. Review the updated price before paying.'
     )
-  fresh.orders.forEach((order, index) => {
-    const caps = totals(orderCosts(reviewed.orders[index]))
-    for (const [token, amount] of totals(orderCosts(order))) {
-      if (amount.gt(caps.get(token) || constants.Zero))
-        throw new Error(
-          `The price for ${order.name} changed. Review the updated quote before paying.`
-        )
-    }
-  })
-}
-
-async function waitForPayment(
-  tx: providers.TransactionResponse,
-  remember?: (hash: string) => void
-): Promise<string> {
-  remember?.(tx.hash)
-  try {
-    const receipt = await tx.wait()
-    if (receipt.status !== 1) throw new Error('Payment transaction reverted.')
-    return receipt.transactionHash
-  } catch (error) {
-    if (error.code === 'TRANSACTION_REPLACED' && error.cancelled)
-      remember?.(undefined)
-    if (
-      error.code !== 'TRANSACTION_REPLACED' ||
-      error.cancelled ||
-      error.receipt?.status !== 1
-    )
-      throw error
-    remember?.(error.receipt.transactionHash)
-    return error.receipt.transactionHash
-  }
+  fresh.orders.forEach((order, index) =>
+    ensureOrderPrice(reviewed.orders[index], order)
+  )
 }
 
 async function approveCosts(
@@ -527,11 +486,8 @@ async function approveCosts(
   spender: string,
   costs: Amount[]
 ) {
-  for (const [address, amount] of totals(costs)) {
-    const token = new Contract(address, tokenAbi, signer)
-    if ((await token.allowance(owner, spender)).lt(amount))
-      await waitForPayment(await token.approve(spender, amount))
-  }
+  for (const [address, amount] of totals(costs))
+    await approveNodeToken(address, amount, owner, spender, signer)
 }
 
 async function placeOrder(
@@ -560,7 +516,7 @@ async function placeOrder(
     const original = priorReuse
       ? contract.interface.parseLog(priorReuse).args[0]
       : order.validOrder
-    return waitForPayment(
+    return waitForNodeTransaction(
       await contract.reuseOrder(original, order.providerFee),
       remember
     )
@@ -578,10 +534,10 @@ async function placeOrder(
   const tx =
     order.purchase?.type === 'fixed'
       ? await contract.buyFromFreAndOrder(params, {
-          exchangeContract: config.fixedRateExchangeAddress,
-          exchangeId: order.purchase.exchangeId,
-          maxBaseTokenAmount: order.purchase.price.amount,
-          swapMarketFee: swapFee(),
+          exchangeContract: order.purchase.quote.exchangeAddress,
+          exchangeId: order.purchase.quote.exchangeId,
+          maxBaseTokenAmount: order.purchase.quote.amount,
+          swapMarketFee: order.purchase.quote.swapFee,
           marketFeeAddress
         })
       : order.purchase?.type === 'free'
@@ -592,16 +548,13 @@ async function placeOrder(
           params._providerFee,
           params._consumeMarketFee
         )
-  return waitForPayment(tx, remember)
+  return waitForNodeTransaction(tx, remember)
 }
 
-async function checkBalances(quote: NodePaidComputeQuote, signer: Signer) {
-  for (const [address, amount] of totals([
-    ...quote.orders.flatMap(orderCosts),
-    quote.deposit
-  ])) {
-    const token = new Contract(address, tokenAbi, signer)
-    if ((await token.balanceOf(quote.account)).lt(amount))
+async function checkBalances(costs: Amount[], account: string, signer: Signer) {
+  for (const [address, amount] of totals(costs)) {
+    const token = nodeToken(address, signer)
+    if ((await token.balanceOf(account)).lt(amount))
       throw new Error(
         `Your wallet has insufficient ${await token.symbol()} to cover this quote.`
       )
@@ -649,11 +602,14 @@ async function prepareEscrow(
     await approveCosts(signer, account, escrowAddress, [
       { token: payment.token, amount: deposit }
     ])
-    await waitForPayment(await escrow.deposit(payment.token, deposit), remember)
+    await waitForNodeTransaction(
+      await escrow.deposit(payment.token, deposit),
+      remember
+    )
   }
   if (!canUse) {
     progress('Authorize AgrospAI to reserve the quoted amount for one job.')
-    await waitForPayment(
+    await waitForNodeTransaction(
       await escrow.authorize(
         payment.token,
         payment.payee,
@@ -701,7 +657,7 @@ async function submitPaidCompute(
     delete checkout.launch
     checkout.id = utils.hexlify(utils.randomBytes(16))
   }
-  const orderIds = await readOrders(checkout, signer)
+  const orderIds = await readOrders(checkout, signer, account, plan)
   const quote = await requestQuote(
     assets,
     plan,
@@ -712,17 +668,19 @@ async function submitPaidCompute(
     orderIds
   )
   ensurePrice(reviewed, quote)
-  await checkBalances(quote, signer)
+  await checkBalances(
+    [...quote.orders.flatMap(orderCosts), quote.deposit],
+    account,
+    signer
+  )
   saveCheckout(key, checkout)
 
   const ordered: NodeComputeInput[] = []
   for (const order of quote.orders) {
     if (!order.validOrder || order.providerFee)
       progress(`Confirm the asset order for ${order.name} in your wallet.`)
-    const remember = (hash: string) => {
-      checkout.orders[order.input.documentId] = hash
-      saveCheckout(key, checkout)
-    }
+    const remember = (hash?: string) =>
+      saveOrder(key, checkout, account, order.input, hash)
     const transferTxId = await placeOrder(
       order,
       signer,
@@ -794,16 +752,83 @@ async function submitPaidCompute(
   return job
 }
 
+function withCheckoutLock<T>(
+  account: string,
+  action: () => Promise<T>
+): Promise<T> {
+  if (typeof navigator !== 'undefined' && navigator.locks)
+    return navigator.locks.request(
+      `cliox-paid:${account.toLowerCase()}`,
+      action
+    )
+  return action()
+}
+
+export function orderNodePaidAsset(
+  reviewed: NodePaidComputeQuote,
+  did: string,
+  signer: Signer,
+  progress: (message: string) => void
+): Promise<string> {
+  return withCheckoutLock(reviewed.account, async () => {
+    const account = await walletAccount(signer)
+    if (!sameAddress(account, reviewed.account))
+      throw new Error('The wallet changed. Review the quote again.')
+
+    const original = reviewed.orders.find(
+      (order) => order.input.documentId === did
+    )
+    if (original?.purchase?.type !== 'fixed')
+      throw new Error(
+        'Review the fixed price of this asset before placing an order.'
+      )
+
+    const { checkoutKey: key, assets, plan, payment } = reviewed
+    const checkout = readCheckout(key) || {
+      id: utils.hexlify(utils.randomBytes(16)),
+      orders: {}
+    }
+    if (checkout.launch === 'submitting')
+      throw new Error(
+        'A compute request is awaiting confirmation. Check job history before placing another order.'
+      )
+    const orderIds = await readOrders(checkout, signer, account, plan)
+    const fresh = await requestQuote(
+      assets,
+      plan,
+      payment.token,
+      account,
+      signer,
+      key,
+      orderIds
+    )
+    const order = fresh.orders.find((item) => item.input.documentId === did)
+    if (order.validOrder && !order.providerFee) return order.validOrder
+
+    ensureOrderPrice(original, order)
+    await checkBalances(orderCosts(order), account, signer)
+    saveCheckout(key, checkout)
+    progress(`Confirm the access order for ${order.name} in your wallet.`)
+    const remember = (hash?: string) =>
+      saveOrder(key, checkout, account, order.input, hash)
+    const hash = await placeOrder(
+      order,
+      signer,
+      account,
+      payment.payee,
+      remember
+    )
+    remember(hash)
+    return hash
+  })
+}
+
 export async function startNodePaidCompute(
   reviewed: NodePaidComputeQuote,
   signer: Signer,
   progress: (message: string) => void
 ): Promise<NodeJob> {
-  const start = () => submitPaidCompute(reviewed, signer, progress)
-  if (typeof navigator !== 'undefined' && navigator.locks)
-    return navigator.locks.request(
-      `cliox-paid:${reviewed.account.toLowerCase()}`,
-      start
-    )
-  return start()
+  return withCheckoutLock(reviewed.account, () =>
+    submitPaidCompute(reviewed, signer, progress)
+  )
 }

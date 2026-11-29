@@ -9,6 +9,7 @@ import {
   metadataEncryptionNodeUrl
 } from '../../../app.config'
 import { CLIOX_NODE_CHAIN_ID } from '../oceanNode'
+import { getOceanConfig } from '../ocean'
 import {
   FilterByTypeOptions,
   SortDirectionOptions,
@@ -317,20 +318,33 @@ function normalizeOceanNodeAsset(asset: Asset): Asset {
   ).indexedMetadata
   if (!indexed) return asset
   const tokenStats = indexed.stats?.[0]
+  const price = tokenStats?.prices?.[0]
+  const config = getOceanConfig(asset.chainId)
+  const isOcean =
+    !!price?.token &&
+    price.token.toLowerCase() === config?.oceanTokenAddress?.toLowerCase()
   return {
     ...asset,
     nft: indexed.nft || asset.nft,
     event: indexed.event || asset.event,
     purgatory: indexed.purgatory ||
       asset.purgatory || { state: false, reason: '' },
-    stats: asset.stats || {
+    stats: {
       orders: tokenStats?.orders || 0,
-      price: {
-        value: Number(tokenStats?.prices?.[0]?.price || 0),
-        tokenAddress: tokenStats?.prices?.[0]?.token,
-        tokenSymbol: tokenStats?.prices?.[0]?.price === '0' ? 'FREE' : undefined
-      },
-      allocated: 0
+      allocated: 0,
+      ...asset.stats,
+      price: price
+        ? {
+            value: Number(price.price),
+            tokenAddress: price.token,
+            tokenSymbol:
+              price.price === '0'
+                ? 'FREE'
+                : isOcean
+                ? config.oceanTokenSymbol
+                : undefined
+          }
+        : asset.stats?.price || { value: undefined }
     }
   }
 }

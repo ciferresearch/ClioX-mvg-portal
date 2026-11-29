@@ -1,4 +1,4 @@
-import { ReactElement, useCallback, useEffect, useState } from 'react'
+import { ReactElement, useEffect } from 'react'
 import { useFormikContext } from 'formik'
 import Tabs from '@shared/atoms/Tabs'
 import { FormPublishData } from '../_types'
@@ -7,93 +7,103 @@ import Free from './Free'
 import content from '../../../../content/price.json'
 import styles from './index.module.css'
 import { useMarketMetadata } from '@context/MarketMetadata'
+import { getOceanConfig } from '@utils/ocean'
+import { OP_SEPOLIA } from '@utils/nodeCompute'
 import { useNetwork } from 'wagmi'
 
+const opSepolia = getOceanConfig(OP_SEPOLIA)
+const opSepoliaTokens: TokenInfo[] = opSepolia.oceanTokenAddress
+  ? [
+      {
+        address: opSepolia.oceanTokenAddress,
+        symbol: opSepolia.oceanTokenSymbol,
+        name: opSepolia.oceanTokenSymbol,
+        decimals: 18
+      }
+    ]
+  : []
+
 export default function PricingFields(): ReactElement {
-  const {
-    appConfig: { allowFixedPricing, allowFreePricing, defaultTokenSymbol }
-  } = useMarketMetadata()
+  const { appConfig, approvedBaseTokens } = useMarketMetadata()
+  const { allowFixedPricing, allowFreePricing, defaultTokenSymbol } = appConfig
   const { chain } = useNetwork()
-  const { approvedBaseTokens } = useMarketMetadata()
-
-  // Connect with main publish form
+  const isOpSepolia = chain?.id === OP_SEPOLIA
+  const tokens = isOpSepolia ? opSepoliaTokens : approvedBaseTokens
   const { values, setFieldValue } = useFormikContext<FormPublishData>()
-  const { pricing } = values
-  const { type } = pricing
-
-  useEffect(() => {
-    if (chain?.id === 11155420) setFieldValue('pricing.type', 'free')
-  }, [chain?.id, setFieldValue])
-
+  const { type, baseToken } = values.pricing
   const defaultBaseToken =
-    approvedBaseTokens?.find((token) =>
-      token.name.toLowerCase().includes(defaultTokenSymbol.toLowerCase())
-    ) || approvedBaseTokens?.[0]
-
-  const isBaseTokenSet = !!approvedBaseTokens?.find(
-    (token) => token?.address === values?.pricing?.baseToken?.address
-  )
+    tokens?.find(
+      (token) => token.symbol.toLowerCase() === defaultTokenSymbol.toLowerCase()
+    ) || tokens?.[0]
+  const canPrice = allowFixedPricing === 'true' && !!tokens?.length
+  const canPublishFree = allowFreePricing === 'true'
 
   useEffect(() => {
-    if (!approvedBaseTokens?.length) return
-    if (isBaseTokenSet) return
-    setFieldValue('pricing.baseToken', defaultBaseToken)
+    if (
+      defaultBaseToken &&
+      !tokens?.some((token) => token.address === baseToken?.address)
+    )
+      setFieldValue('pricing.baseToken', defaultBaseToken)
+  }, [baseToken?.address, defaultBaseToken, setFieldValue, tokens])
+
+  useEffect(() => {
+    if (
+      type === 'fixed' &&
+      !canPrice &&
+      canPublishFree &&
+      (isOpSepolia || allowFixedPricing !== 'true')
+    ) {
+      setFieldValue('pricing.type', 'free')
+    } else if (type === 'free' && !canPublishFree && canPrice) {
+      setFieldValue('pricing.type', 'fixed')
+    }
   }, [
-    approvedBaseTokens,
-    chain?.id,
-    defaultBaseToken,
-    isBaseTokenSet,
+    allowFixedPricing,
+    canPrice,
+    canPublishFree,
+    isOpSepolia,
     setFieldValue,
-    values.pricing.baseToken
+    type
   ])
 
-  // Switch type value upon tab change
-  function handleTabChange(tabName: string) {
-    const type =
-      tabName.toLowerCase() === 'priced' ? 'fixed' : tabName.toLowerCase()
-    setFieldValue('pricing.type', type)
-    setFieldValue('pricing.price', 0)
-    setFieldValue('pricing.freeAgreement', false)
-    setFieldValue('pricing.baseToken', defaultBaseToken)
-    type !== 'free' && setFieldValue('pricing.amountDataToken', 1000)
-  }
+  const options = [
+    canPrice && {
+      type: 'fixed',
+      title: content.create.fixed.title,
+      content: (
+        <Fixed
+          approvedBaseTokens={tokens}
+          content={content.create.fixed}
+          isOpSepolia={isOpSepolia}
+        />
+      )
+    },
+    canPublishFree && {
+      type: 'free',
+      title: content.create.free.title,
+      content: <Free content={content.create.free} />
+    }
+  ].filter((option): option is Exclude<typeof option, false> => !!option)
 
-  const updateTabs = useCallback(() => {
-    return [
-      allowFixedPricing === 'true' && chain?.id !== 11155420
-        ? {
-            title: content.create.fixed.title,
-            content: (
-              <Fixed
-                approvedBaseTokens={approvedBaseTokens}
-                content={content.create.fixed}
-              />
-            )
-          }
-        : undefined,
-
-      allowFreePricing === 'true'
-        ? {
-            title: content.create.free.title,
-            content: <Free content={content.create.free} />
-          }
-        : undefined
-    ].filter((tab) => tab !== undefined)
-  }, [allowFixedPricing, allowFreePricing, approvedBaseTokens, chain?.id])
-
-  const [tabs, setTabs] = useState(updateTabs())
-  const [tabIndex, setTabIndex] = useState(type === 'free' ? 1 : 0)
-
-  useEffect(() => {
-    setTabs(updateTabs())
-  }, [updateTabs])
+  if (!options.length)
+    return <p>No pricing option is available on this network.</p>
 
   return (
     <Tabs
-      items={tabs}
-      handleTabChange={handleTabChange}
-      selectedIndex={chain?.id === 11155420 ? 0 : tabIndex}
-      onIndexSelected={setTabIndex}
+      items={options}
+      selectedIndex={Math.max(
+        0,
+        options.findIndex((option) => option.type === type)
+      )}
+      onIndexSelected={(index) => {
+        const nextType = options[index].type
+        if (nextType === type) return
+        setFieldValue('pricing.type', nextType)
+        setFieldValue('pricing.price', 0)
+        setFieldValue('pricing.freeAgreement', false)
+        setFieldValue('pricing.baseToken', defaultBaseToken)
+        if (nextType === 'fixed') setFieldValue('pricing.amountDataToken', 1000)
+      }}
       className={styles.pricing}
       showRadio
     />

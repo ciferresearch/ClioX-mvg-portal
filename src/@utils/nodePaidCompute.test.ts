@@ -8,7 +8,11 @@ import {
   getNodeJobs,
   validateNodeComputeFiles
 } from './nodeCompute'
-import { prepareNodePaidCompute, startNodePaidCompute } from './nodePaidCompute'
+import {
+  orderNodePaidAsset,
+  prepareNodePaidCompute,
+  startNodePaidCompute
+} from './nodePaidCompute'
 
 jest.mock('ethers', () => ({
   ...jest.requireActual('ethers'),
@@ -100,6 +104,8 @@ function asset(type: 'dataset' | 'algorithm') {
   }
 }
 const buy = jest.fn(async () => successTx(datasetOrder))
+const existingDatasetBalance = jest.fn(async () => zero)
+const orderExistingDatatoken = jest.fn(async () => successTx(datasetOrder))
 const dispense = jest.fn(async () => successTx(algorithmOrder))
 const approve = jest.fn(async () => successTx())
 const deposit = jest.fn(async () => successTx())
@@ -126,6 +132,7 @@ beforeEach(() => {
   jest.clearAllMocks()
   localStorage.clear()
   available.mockResolvedValue({ available: zero })
+  existingDatasetBalance.mockResolvedValue(zero)
   ;(getNodeComputeAsset as jest.Mock).mockImplementation(async (did) =>
     asset(did === datasetDid ? 'dataset' : 'algorithm')
   )
@@ -163,13 +170,15 @@ beforeEach(() => {
     if ([datasetToken, algorithmToken].includes(address))
       return {
         getId: async () => 2,
-        balanceOf: async () => zero,
+        balanceOf:
+          address === datasetToken ? existingDatasetBalance : async () => zero,
         getPublishingMarketFee: async () => [
           constants.AddressZero,
           constants.AddressZero,
           zero
         ],
         buyFromFreAndOrder: buy,
+        startOrder: orderExistingDatatoken,
         buyFromDispenserAndOrder: dispense
       }
     if (address === config.fixedRateExchangeAddress)
@@ -180,6 +189,7 @@ beforeEach(() => {
           dtSupply: gas,
           baseToken: config.oceanTokenAddress
         }),
+        getAllowedSwapper: async () => constants.AddressZero,
         calcBaseInGivenOutDT: freshPrice
       }
     if (address === config.dispenserAddress)
@@ -286,6 +296,50 @@ test('orders both assets, deposits the shortfall, and submits the confirmed orde
   expect(JSON.parse(localStorage.getItem(quote.checkoutKey)).launch).toBe(
     paidJob.jobId
   )
+})
+
+test('orders only the selected asset and reuses that order for compute', async () => {
+  const quote = await review()
+  await expect(
+    orderNodePaidAsset(quote, datasetDid, signer, jest.fn())
+  ).resolves.toBe(datasetOrder)
+  expect(buy).toHaveBeenCalledTimes(1)
+  expect(approve).toHaveBeenCalledWith(datasetToken, price)
+  expect(dispense).not.toHaveBeenCalled()
+  expect(deposit).not.toHaveBeenCalled()
+  expect(authorize).not.toHaveBeenCalled()
+  expect(signed).not.toHaveBeenCalled()
+  expect(postNodeCompute).not.toHaveBeenCalledWith('compute', expect.anything())
+
+  localStorage.removeItem(quote.checkoutKey)
+  const revisedQuote = await review()
+  expect(
+    revisedQuote.charges.some(({ label }) => label === 'Enron dataset')
+  ).toBe(false)
+  await startNodePaidCompute(revisedQuote, signer, jest.fn())
+  expect(buy).toHaveBeenCalledTimes(1)
+  expect(postNodeCompute).toHaveBeenLastCalledWith(
+    'compute',
+    expect.objectContaining({
+      datasets: [expect.objectContaining({ transferTxId: datasetOrder })]
+    })
+  )
+})
+
+test('uses a datatoken already held in the connected wallet without charging the asset price again', async () => {
+  existingDatasetBalance.mockResolvedValue(gas)
+  const quote = await review()
+  expect(quote.charges.some(({ label }) => label === 'Enron dataset')).toBe(
+    false
+  )
+  await startNodePaidCompute(quote, signer, jest.fn())
+  expect(orderExistingDatatoken).toHaveBeenCalledWith(
+    config.providerAddress,
+    1,
+    providerFee,
+    expect.any(Object)
+  )
+  expect(buy).not.toHaveBeenCalled()
 })
 
 test('stops before payment when a price changes after review', async () => {

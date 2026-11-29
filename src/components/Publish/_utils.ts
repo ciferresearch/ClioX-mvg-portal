@@ -2,14 +2,14 @@ import {
   Config,
   DDO,
   generateDid,
-  DatatokenCreateParams,
   DispenserCreationParams,
+  generateDtName,
+  getTokenDecimals,
   getHash,
   LoggerInstance,
   NftCreateData,
   NftFactory,
   ZERO_ADDRESS,
-  getEventFromTx,
   ConsumerParameter,
   Metadata,
   Service,
@@ -28,6 +28,7 @@ import {
 import {
   marketFeeAddress,
   publisherMarketOrderFee,
+  publisherMarketFixedSwapFee,
   defaultDatatokenTemplateIndex,
   customProviderUrl,
   defaultTermsAndConditionsUrl,
@@ -42,8 +43,9 @@ import { sanitizeUrl } from '@utils/url'
 import { getContainerChecksum } from '@utils/docker'
 import axios from 'axios'
 import { ServiceCredential } from 'src/@types/gaia-x/2210/ServiceCredential'
-import { parseEther } from 'ethers/lib/utils'
-import { Signer } from 'ethers'
+import { parseEther, parseUnits } from 'ethers/lib/utils'
+import Decimal from 'decimal.js'
+import { Contract, ContractTransaction, Signer } from 'ethers'
 
 function getUrlFileExtension(fileUrl: string): string {
   const splittedFileUrl = fileUrl.split('.')
@@ -333,9 +335,31 @@ export async function createTokensAndPricing(
 ) {
   if (values.user.chainId !== 11155420)
     throw new Error('Switch your wallet to OP Sepolia before publishing.')
-  if (values.pricing.type !== 'free')
+  const { type, price } = values.pricing
+  if (type !== 'free' && type !== 'fixed')
+    throw new Error('Select Free or Priced before publishing.')
+  if (type === 'fixed' && !(price >= 1 && price <= 1000000))
+    throw new Error('Enter a price from 1 to 1,000,000 OCEAN.')
+  if (!nftFactory?.signer || !accountId)
+    throw new Error('Connect your publishing wallet and try again.')
+
+  const { signer, contract } = nftFactory
+  const [walletAddress, walletChainId, balance] = await Promise.all([
+    signer.getAddress(),
+    signer.getChainId(),
+    signer.getBalance()
+  ])
+  if (walletChainId !== values.user.chainId)
     throw new Error(
-      'OP Sepolia publishing currently supports free assets only.'
+      'Switch your publishing wallet to OP Sepolia before retrying.'
+    )
+  if (walletAddress.toLowerCase() !== accountId.toLowerCase())
+    throw new Error(
+      'The publishing wallet changed. Reconnect it and try again.'
+    )
+  if (balance.isZero())
+    throw new Error(
+      `The publishing wallet (${walletAddress}) needs OP Sepolia ETH for gas.`
     )
   const url = new URL(getMetadataEncryptionNodeUrl(values.user.chainId))
   if (
@@ -351,16 +375,13 @@ export async function createTokensAndPricing(
     throw new Error(
       `${url.hostname} must support OP Sepolia (11155420) before publishing.`
     )
-  if (!nftFactory)
-    throw new Error(
-      'NFT factory is not ready. Please reconnect your wallet and try again.'
-    )
-
-  const baseToken = values.pricing?.baseToken
+  const baseToken = config?.oceanTokenAddress
+  if (type === 'fixed' && (!baseToken || !config.fixedRateExchangeAddress))
+    throw new Error('OP Sepolia fixed pricing is not configured.')
   const feeToken =
     process.env.NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS ||
-    baseToken?.address ||
-    config?.oceanTokenAddress
+    (type === 'free' ? values.pricing.baseToken?.address : baseToken) ||
+    baseToken
 
   if (!feeToken)
     throw new Error(
@@ -373,18 +394,24 @@ export async function createTokensAndPricing(
     values.metadata.transferable
   )
   LoggerInstance.log('[publish] Creating NFT with metadata', nftCreateData)
-  // TODO: cap is hardcoded for now to 1000, this needs to be discussed at some point
-  const ercParams: DatatokenCreateParams = {
+  const options = values.services[0].dataTokenOptions
+  const { name, symbol } =
+    options.name && options.symbol ? options : generateDtName()
+  const feeDecimals =
+    feeToken === ZERO_ADDRESS || Number(publisherMarketOrderFee) === 0
+      ? 18
+      : Number(await getTokenDecimals(signer, feeToken))
+  const ercParams = {
     templateIndex: defaultDatatokenTemplateIndex,
-    minter: accountId,
-    paymentCollector: accountId,
-    mpFeeAddress: marketFeeAddress,
-    feeToken,
-    feeAmount: publisherMarketOrderFee,
-    // max number
-    cap: '115792089237316195423570985008687907853269984665640564039457',
-    name: values.services[0].dataTokenOptions.name,
-    symbol: values.services[0].dataTokenOptions.symbol
+    strings: [name, symbol],
+    addresses: [accountId, accountId, marketFeeAddress, feeToken],
+    uints: [
+      parseEther(
+        '115792089237316195423570985008687907853269984665640564039457'
+      ),
+      parseUnits(publisherMarketOrderFee, feeDecimals)
+    ],
+    bytess: []
   }
 
   LoggerInstance.log('[publish] Creating datatoken with ercParams', ercParams)
@@ -397,26 +424,98 @@ export async function createTokensAndPricing(
     allowedSwapper: ZERO_ADDRESS
   }
 
-  LoggerInstance.log(
-    '[publish] Creating free pricing with dispenserParams',
-    dispenserParams
-  )
+  // Submit through the SDK's ethers contract so wallet/RPC errors reach the UI.
+  // The SDK submission wrapper discards these errors and returns null.
+  const method =
+    type === 'fixed'
+      ? 'createNftWithErc20WithFixedRate'
+      : 'createNftWithErc20WithDispenser'
+  const pricingParams =
+    type === 'fixed'
+      ? {
+          fixedPriceAddress: config.fixedRateExchangeAddress,
+          addresses: [baseToken, accountId, marketFeeAddress, ZERO_ADDRESS],
+          uints: [
+            Number(await getTokenDecimals(signer, baseToken)),
+            18,
+            parseEther(new Decimal(price).toFixed()),
+            parseEther(
+              new Decimal(publisherMarketFixedSwapFee).div(100).toFixed()
+            ),
+            1
+          ]
+        }
+      : dispenserParams
+  const args = [nftCreateData, ercParams, pricingParams] as const
+  const estimate = await contract.estimateGas[method](...args)
+  const tx: ContractTransaction = await contract[method](...args, {
+    gasLimit: estimate.add(20000)
+  })
+  if (!tx?.hash)
+    throw new Error(
+      'The wallet did not return a transaction hash. Check wallet activity before retrying.'
+    )
+  return tx
+}
 
-  const result = await nftFactory.createNftWithDatatokenWithDispenser(
-    nftCreateData,
-    ercParams,
-    dispenserParams
-  )
-  const trxReceipt = await result.wait()
-  const nftCreatedEvent = getEventFromTx(trxReceipt, 'NFTCreated')
-  const tokenCreatedEvent = getEventFromTx(trxReceipt, 'TokenCreated')
-
-  const erc721Address = nftCreatedEvent.args.newTokenAddress
-  const datatokenAddress = tokenCreatedEvent.args.newTokenAddress
+export async function getCreatedTokens(
+  tx: ContractTransaction,
+  factory: Contract
+) {
+  let trxReceipt: Awaited<ReturnType<ContractTransaction['wait']>>
+  try {
+    trxReceipt = await tx.wait()
+  } catch (error) {
+    if (
+      error.code !== 'TRANSACTION_REPLACED' ||
+      error.cancelled ||
+      error.receipt?.status !== 1
+    )
+      throw error
+    trxReceipt = error.receipt
+  }
+  const getCreatedAddress = (event: string): string | undefined => {
+    const topic = factory.interface.getEventTopic(event)
+    const log = trxReceipt.logs.find(
+      (entry) =>
+        entry.address.toLowerCase() === tx.to?.toLowerCase() &&
+        entry.topics[0] === topic
+    )
+    return log && factory.interface.parseLog(log).args.newTokenAddress
+  }
+  const erc721Address = getCreatedAddress('NFTCreated')
+  const datatokenAddress = getCreatedAddress('TokenCreated')
   const txHash = trxReceipt.transactionHash
-  LoggerInstance.log('[publish] createNftErcWithDispenser tx', txHash)
+  if (!erc721Address || !datatokenAddress)
+    throw new Error(
+      `Transaction ${txHash} did not report the created tokens. Check the receipt before retrying.`
+    )
+  LoggerInstance.log('[publish] Created NFT and datatoken', txHash)
 
   return { erc721Address, datatokenAddress, txHash }
+}
+
+export function getPublishTransactionError(error: unknown): string {
+  const failure = error as {
+    code?: string | number
+    reason?: string
+    message?: string
+    error?: { code?: string | number; message?: string }
+  }
+  const codes = [failure?.code, failure?.error?.code].map(String)
+  if (codes.includes('4001') || codes.includes('ACTION_REJECTED'))
+    return 'The wallet rejected the transaction. Retry and approve it in your wallet.'
+  const message = failure?.error?.message || failure?.reason || failure?.message
+  if (
+    codes.includes('INSUFFICIENT_FUNDS') ||
+    message?.toLowerCase().includes('insufficient funds')
+  )
+    return 'The publishing wallet does not have enough OP Sepolia ETH for gas.'
+  if (codes.includes('-32002'))
+    return 'A wallet request is already pending. Open your wallet to review it.'
+  return (
+    message || 'Token creation failed. Check wallet activity before retrying.'
+  )
 }
 
 export function getComplianceApiVersion(context?: string[]): string {

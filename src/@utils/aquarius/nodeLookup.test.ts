@@ -68,6 +68,33 @@ test('uses a configured OP Sepolia metadata node when the primary returns a lega
   )
 })
 
+test('displays the indexed OCEAN price of a fixed-price asset', async () => {
+  ;(axios.get as jest.Mock).mockResolvedValue({
+    status: 200,
+    data: {
+      id: did,
+      chainId: 11155420,
+      stats: { price: { value: 0, tokenSymbol: 'FREE' } },
+      indexedMetadata: {
+        stats: [
+          {
+            prices: [
+              {
+                type: 'fixedrate',
+                price: '2.5',
+                token: '0xf26c6C93f9f1d725e149d95f8E7B2334a406aD10'
+              }
+            ]
+          }
+        ]
+      }
+    }
+  })
+  await expect(getMarketplaceAsset(did)).resolves.toMatchObject({
+    stats: { price: { value: 2.5, tokenSymbol: 'OCEAN' } }
+  })
+})
+
 test('does not expose legacy chains through Marketplace asset details', async () => {
   ;(axios.get as jest.Mock).mockResolvedValue({
     status: 200,

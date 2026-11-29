@@ -1,5 +1,5 @@
 import {
-  allowFixedPricing,
+  allowFreePricing,
   customProviderUrl,
   defaultComputeProviderUrl,
   defaultTokenSymbol,
@@ -127,7 +127,7 @@ export const initialValues: FormPublishData = {
       decimals: 18
     },
     price: 0,
-    type: allowFixedPricing === 'true' ? 'fixed' : 'free',
+    type: allowFreePricing === 'true' ? 'free' : 'fixed',
     freeAgreement: false
   }
 }

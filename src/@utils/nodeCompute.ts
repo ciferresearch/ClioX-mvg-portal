@@ -51,6 +51,13 @@ export interface NodeComputeAsset {
   }
 }
 
+export interface NodeComputeResource {
+  id: string
+  type?: string
+  min: number
+  max: number
+}
+
 export interface NodeEnvironment {
   id: string
   description: string
@@ -59,14 +66,14 @@ export interface NodeEnvironment {
   minJobDuration?: number
   maxJobDuration?: number
   consumerAddress?: string
-  resources?: { id: string; min: number; max: number }[]
+  resources?: NodeComputeResource[]
   fees?: Record<string, { feeToken: string }[]>
   free?: {
     maxJobs: number
     minJobDuration: number
     maxJobDuration: number
     access?: { addresses?: string[]; accessLists?: unknown }
-    resources: { id: string; min: number; max: number }[]
+    resources: NodeComputeResource[]
   }
 }
 
@@ -170,15 +177,22 @@ export function computeService(asset: NodeComputeAsset): NodeComputeService {
   return service
 }
 
+async function getNodeAsset(did: string): Promise<NodeComputeAsset> {
+  if (!/^did:op:[a-f0-9]{64}$/i.test(did))
+    throw new Error('Enter a complete asset DID.')
+  const asset = await (
+    await request(`/api/aquarius/assets/ddo/${encodeURIComponent(did)}`)
+  ).json()
+  if (asset?.id !== did || asset.chainId !== OP_SEPOLIA)
+    throw new Error('AgrospAI did not return the requested OP Sepolia asset.')
+  return asset
+}
+
 export async function getNodeComputeAsset(
   did: string
 ): Promise<NodeComputeAsset> {
-  if (!/^did:op:[a-f0-9]{64}$/i.test(did))
-    throw new Error('Enter a complete asset DID.')
   try {
-    const asset = await (
-      await request(`/api/aquarius/assets/ddo/${encodeURIComponent(did)}`)
-    ).json()
+    const asset = await getNodeAsset(did)
     computeService(asset)
     return asset
   } catch (e) {
@@ -186,12 +200,14 @@ export async function getNodeComputeAsset(
   }
 }
 
-export function getNodeAssetPrices(asset: NodeComputeAsset) {
+export function getNodeAssetPrices(
+  asset: Pick<NodeComputeAsset, 'indexedMetadata'>,
+  datatokenAddress: string
+) {
   return (
     asset.indexedMetadata?.stats?.find(
       (stat) =>
-        stat.datatokenAddress.toLowerCase() ===
-        computeService(asset).datatokenAddress.toLowerCase()
+        stat.datatokenAddress.toLowerCase() === datatokenAddress.toLowerCase()
     )?.prices || []
   )
 }
@@ -199,7 +215,7 @@ export function getNodeAssetPrices(asset: NodeComputeAsset) {
 function requireFreeAsset(asset: NodeComputeAsset): void {
   // Never interpret missing pricing as permission to consume a paid asset for free.
   if (
-    !getNodeAssetPrices(asset).some(
+    !getNodeAssetPrices(asset, computeService(asset).datatokenAddress).some(
       (price) => price.type === 'dispenser' && Number(price.price) === 0
     )
   )
@@ -223,6 +239,20 @@ export interface NodeComputePlan {
   resources: { id: string; amount: number }[]
   datasets: NodeComputeInput[]
   algorithm: NodeComputeInput
+}
+
+export function getNodeRequestedResources(
+  room: NodeEnvironment,
+  mode: 'free' | 'paid'
+): NodeComputePlan['resources'] {
+  if (mode === 'paid')
+    return (room.resources || [])
+      .filter(({ min }) => min > 0)
+      .map(({ id, min }) => ({ id, amount: min }))
+  return (room.free?.resources || []).map(({ id, min, max }) => ({
+    id,
+    amount: Math.max(min, Math.min(1, max))
+  }))
 }
 
 export async function validateNodeComputeFiles(assets: NodeComputeAsset[]) {
@@ -291,10 +321,7 @@ export async function prepareNodeCompute(
     environment: environment.id,
     maxJobDuration: duration,
     queueMaxWaitTime: 0,
-    resources: environment.free.resources.map((resource) => ({
-      id: resource.id,
-      amount: Math.max(resource.min, Math.min(1, resource.max))
-    })),
+    resources: getNodeRequestedResources(environment, 'free'),
     datasets: [{ documentId: dataset.id, serviceId: datasetService.id }],
     algorithm: { documentId: algorithm.id, serviceId: algorithmService.id }
   }

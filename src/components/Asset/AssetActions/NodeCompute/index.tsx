@@ -6,8 +6,10 @@ import {
   AGROSPAI_NODE,
   OP_SEPOLIA,
   NodeEnvironment,
+  NodeComputeResource,
   NodeJob,
   getNodeEnvironments,
+  getNodeRequestedResources,
   isPaidNodeRoom,
   prepareNodeCompute,
   startNodeCompute,
@@ -20,10 +22,21 @@ import {
 } from '@utils/nodeCompute'
 import {
   NodePaidComputeQuote,
+  orderNodePaidAsset,
   prepareNodePaidCompute,
   startNodePaidCompute
 } from '@utils/nodePaidCompute'
 import styles from './index.module.css'
+
+function isGpuResource({ id, type }: NodeComputeResource): boolean {
+  return type?.toLowerCase() === 'gpu' || /^gpu/i.test(id)
+}
+
+const resourceLabels = {
+  cpu: { name: 'CPU', unit: 'vCPU' },
+  ram: { name: 'Memory', unit: 'GiB' },
+  disk: { name: 'Disk', unit: 'GiB' }
+}
 
 export default function NodeCompute({
   asset,
@@ -54,6 +67,7 @@ export default function NodeCompute({
     isPriced ? 'paid' : 'free'
   )
   const [quote, setQuote] = useState<NodePaidComputeQuote>()
+  const [assetOrderTx, setAssetOrderTx] = useState('')
   const submitting = useRef(false)
   const activeSigner = mode === 'paid' ? walletSigner : signer
   const activeAccount = mode === 'paid' ? walletAccountId : accountId
@@ -66,6 +80,10 @@ export default function NodeCompute({
     mode === 'paid' ? isPaidNodeRoom(env) : !!env.free
   )
   const limits = mode === 'paid' ? room : room?.free
+  const resourceLimits = limits?.resources || []
+  const requestedResources =
+    quote?.plan?.resources ||
+    (room ? getNodeRequestedResources(room, mode) : [])
 
   useEffect(() => {
     setDataset(asset.metadata.type === 'dataset' ? asset.id : '')
@@ -189,6 +207,7 @@ export default function NodeCompute({
   useEffect(() => {
     setChecked(false)
     setQuote(undefined)
+    setAssetOrderTx('')
   }, [
     dataset,
     algorithm,
@@ -268,6 +287,33 @@ export default function NodeCompute({
     }
   }
 
+  async function buyAsset(did: string) {
+    if (!quote || !activeSigner || submitting.current) return
+    submitting.current = true
+    setBusy(true)
+    setError('')
+    setMessage('Checking the asset price…')
+    try {
+      const hash = await orderNodePaidAsset(
+        quote,
+        did,
+        activeSigner,
+        setMessage
+      )
+      setAssetOrderTx(hash)
+      setMessage(
+        'Asset order confirmed. Review the price again when you are ready to start compute.'
+      )
+    } catch (error) {
+      setMessage('')
+      setError(error.message)
+    } finally {
+      setQuote(undefined)
+      setBusy(false)
+      submitting.current = false
+    }
+  }
+
   async function download(index: number, filename: string) {
     setBusy(true)
     setError('')
@@ -342,7 +388,7 @@ export default function NodeCompute({
         >
           {eligibleRooms.map((env) => (
             <option key={env.id} value={env.id}>
-              {env.description}
+              {env.description} · {mode === 'paid' ? 'Paid' : 'Free'}
             </option>
           ))}
         </select>
@@ -355,16 +401,52 @@ export default function NodeCompute({
           value={duration}
           onChange={(e) => setDuration(Number(e.target.value))}
         />
-        {room?.free && (
+        {limits && (
+          <p className={styles.runtimeHelp}>
+            Allowed runtime {limits.minJobDuration}–{limits.maxJobDuration}{' '}
+            seconds
+          </p>
+        )}
+        {room && (
           <p>
-            Room limit: {room.free.maxJobDuration} seconds. Provider:{' '}
             <a href={AGROSPAI_NODE} target="_blank" rel="noreferrer">
               AgrospAI Ocean Node
             </a>
-            .
           </p>
         )}
       </fieldset>
+      {resourceLimits.length > 0 && (
+        <section className={styles.resources} aria-label="Room configuration">
+          <h4>Room configuration</h4>
+          <dl>
+            {resourceLimits.map((resource) => {
+              const { id, min, max } = resource
+              const { name, unit } = resourceLabels[id] || {
+                name: isGpuResource(resource) ? `GPU (${id})` : id,
+                unit: ''
+              }
+              const amount =
+                requestedResources.find((item) => item.id === id)?.amount ?? 0
+              return (
+                <div key={id}>
+                  <dt>{name}</dt>
+                  <dd>
+                    <strong>
+                      Requested {amount} {unit}
+                    </strong>
+                    <span>
+                      Room limit {min === max ? min : `${min}–${max}`} {unit}
+                    </span>
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+          {!resourceLimits.some(
+            (resource) => isGpuResource(resource) && resource.max > 0
+          ) && <p>GPU resources are unavailable in this room.</p>}
+        </section>
+      )}
       {quote && (
         <div>
           <h4>Paid compute quote</h4>
@@ -378,6 +460,33 @@ export default function NodeCompute({
           <p>
             The deposit funds the maximum compute fee. Network gas is separate.
           </p>
+          {quote.orders?.some(({ purchase }) => purchase?.type === 'fixed') && (
+            <>
+              <p>
+                Order an asset separately and use the order when you start
+                compute.
+              </p>
+              <div className={styles.buttons}>
+                {quote.orders
+                  .filter(({ purchase }) => purchase?.type === 'fixed')
+                  .map(({ name, input }) => (
+                    <Button
+                      key={input.documentId}
+                      type="button"
+                      disabled={
+                        busy ||
+                        !!running ||
+                        !activeSigner ||
+                        chain?.id !== OP_SEPOLIA
+                      }
+                      onClick={() => buyAsset(input.documentId)}
+                    >
+                      Buy access to {name}
+                    </Button>
+                  ))}
+              </div>
+            </>
+          )}
         </div>
       )}
       <div className={styles.buttons}>
@@ -418,6 +527,17 @@ export default function NodeCompute({
         <p>Switch your wallet to OP Sepolia to start compute.</p>
       )}
       {message && <p role="status">{message}</p>}
+      {assetOrderTx && (
+        <p>
+          <a
+            href={`https://sepolia-optimism.etherscan.io/tx/${assetOrderTx}`}
+            target="_blank"
+            rel="noreferrer"
+          >
+            View asset order transaction
+          </a>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
       {job && (
         <div>
