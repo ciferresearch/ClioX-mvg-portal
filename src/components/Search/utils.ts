@@ -2,7 +2,7 @@ import { LoggerInstance } from '@oceanprotocol/lib'
 import {
   escapeEsReservedCharacters,
   generateBaseQuery,
-  getAsset,
+  getMarketplaceAsset,
   getOceanNodeAssets,
   getFilterTerm,
   parseFilters,
@@ -201,7 +201,7 @@ export async function getResults(
   // its 64-character hash) directly before falling back to a text search.
   const exactDid = getExactDid(text)
   if (exactDid) {
-    const asset = await getAsset(exactDid, cancelToken)
+    const asset = await getMarketplaceAsset(exactDid, cancelToken)
     if (asset)
       return {
         results: [asset],
@@ -234,11 +234,12 @@ export async function getResults(
 
   const [queryResult, nodeAssets] = await Promise.all([
     queryMetadata(searchQuery, cancelToken),
-    getOceanNodeAssets(cancelToken)
+    getOceanNodeAssets(cancelToken, chainIds)
   ])
 
   const matches = nodeAssets.filter((asset) => {
     if (!chainIds.includes(asset.chainId)) return false
+    if (asset.purgatory?.state || asset.nft?.state === 5) return false
     if (owner && asset.nft?.owner?.toLowerCase() !== owner.toLowerCase())
       return false
     if (tags && !asset.metadata.tags?.includes(tags)) return false

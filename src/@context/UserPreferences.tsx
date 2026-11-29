@@ -7,6 +7,8 @@ import {
   useEffect
 } from 'react'
 import { LoggerInstance, LogLevel } from '@oceanprotocol/lib'
+import { useRouter } from 'next/router'
+import { useCaseChainIds } from '../../chains.config'
 import { useMarketMetadata } from './MarketMetadata'
 import { AUTOMATION_MODES } from './Automation/AutomationProvider'
 import {
@@ -52,6 +54,7 @@ function UserPreferencesProvider({
   children: ReactNode
 }): ReactElement {
   const { appConfig } = useMarketMetadata()
+  const isUseCase = useRouter()?.pathname?.startsWith('/usecases/')
   // Set default values from localStorage
   const [debug, setDebug] = useState<boolean>(
     getCookieValue('debug') === 'true'
@@ -63,9 +66,15 @@ function UserPreferencesProvider({
   const [bookmarks, setBookmarks] = useState(
     getCookieValue('bookmarks')?.split(',') || []
   )
-  const [chainIds, setChainIds] = useState(
-    getCookieValue('chainIds')?.split(',').map(Number) || appConfig.chainIds
-  )
+  const [marketplaceChainIds, setChainIds] = useState(() => {
+    const storedChains =
+      getCookieValue('chainIds')?.split(',').map(Number) || []
+    const supported = storedChains.filter((id) =>
+      appConfig.chainIdsSupported.includes(id)
+    )
+    return supported.length ? supported : appConfig.chainIds
+  })
+  const chainIds = isUseCase ? useCaseChainIds : marketplaceChainIds
   const {
     defaultPrivacyPolicySlug,
     showOnboardingModuleByDefault,
@@ -128,12 +137,12 @@ function UserPreferencesProvider({
   }, [bookmarks])
 
   useEffect(() => {
-    if (chainIds.toString() !== appConfig.chainIds.toString()) {
-      setCookie('chainIds', chainIds.toString())
+    if (marketplaceChainIds.toString() !== appConfig.chainIds.toString()) {
+      setCookie('chainIds', marketplaceChainIds.toString())
     } else {
       deleteCookie('chainIds')
     }
-  }, [chainIds])
+  }, [marketplaceChainIds])
 
   useEffect(() => {
     if (privacyPolicySlug !== defaultPrivacyPolicySlug) {
@@ -239,14 +248,6 @@ function UserPreferencesProvider({
     }
     setBookmarks(newPinned)
   }, [bookmarks])
-
-  // chainIds old data migration
-  // remove deprecated networks from user-saved chainIds
-  useEffect(() => {
-    if (!chainIds.includes(3) && !chainIds.includes(4)) return
-    const newChainIds = chainIds.filter((id) => id !== 3 && id !== 4)
-    setChainIds(newChainIds)
-  }, [chainIds])
 
   return (
     <UserPreferencesContext.Provider

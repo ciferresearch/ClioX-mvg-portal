@@ -1,4 +1,13 @@
 import { ethers, Signer } from 'ethers'
+import { clioxNodeUrl, metadataEncryptionNodeUrl } from '../../app.config'
+
+export const CLIOX_NODE_CHAIN_ID = 11155420
+
+export function getMetadataEncryptionNodeUrl(chainId: number): string {
+  return chainId === CLIOX_NODE_CHAIN_ID
+    ? clioxNodeUrl
+    : metadataEncryptionNodeUrl
+}
 
 /**
  * Ocean Node authenticates DDO encryption with a wallet signature. This is
@@ -39,7 +48,11 @@ export async function encryptDdoWithOceanNode(
     throw new Error(
       `Ocean Node encryption failed (${response.status}): ${encryptedDdo}`
     )
-  if (!encryptedDdo.startsWith('0x'))
+  if (
+    !ethers.utils.isHexString(encryptedDdo) ||
+    encryptedDdo.length <= 2 ||
+    encryptedDdo.length % 2 !== 0
+  )
     throw new Error('Ocean Node returned an invalid encrypted DDO.')
 
   return encryptedDdo

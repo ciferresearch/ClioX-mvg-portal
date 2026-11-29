@@ -28,6 +28,10 @@ module.exports = {
   chainIdsSupported: getSupportedChainIds(),
 
   customProviderUrl: process.env.NEXT_PUBLIC_PROVIDER_URL,
+  clioxNodeUrl:
+    process.env.NEXT_PUBLIC_CLIOX_NODE_URL ||
+    process.env.NEXT_PUBLIC_METADATA_ENCRYPTION_NODE_URL ||
+    'https://node.cliox.org',
 
   // Keep the legacy Provider used for data-file encryption and C2D separate
   // from the Ocean Node that encrypts/decrypts the on-chain DDO metadata.

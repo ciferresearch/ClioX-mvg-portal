@@ -9,10 +9,16 @@ import {
 } from './utils'
 import { useMarketMetadata } from '@context/MarketMetadata'
 import { useNetwork } from 'wagmi'
+import { useRouter } from 'next/router'
+import { useCaseChainIds } from '../../../chains.config'
 
 export default function useNetworkMetadata(): UseNetworkMetadata {
   const { appConfig } = useMarketMetadata()
   const { chain } = useNetwork()
+  const isUseCase = useRouter()?.pathname?.startsWith('/usecases/')
+  const supportedChainIds = isUseCase
+    ? useCaseChainIds
+    : appConfig.chainIdsSupported
 
   const [networkDisplayName, setNetworkDisplayName] = useState<string>()
   const [networkData, setNetworkData] = useState<EthereumListsChain>()
@@ -35,7 +41,7 @@ export default function useNetworkMetadata(): UseNetworkMetadata {
     setNetworkDisplayName(networkDisplayName)
 
     // Check if network is supported by Ocean Protocol
-    if (appConfig.chainIdsSupported.includes(chain.id)) {
+    if (supportedChainIds.includes(chain.id)) {
       setIsSupportedOceanNetwork(true)
     } else {
       setIsSupportedOceanNetwork(false)
@@ -43,7 +49,7 @@ export default function useNetworkMetadata(): UseNetworkMetadata {
 
     // Check if network is testnet
     setIsTestnet(getNetworkType(networkData) !== NetworkType.Mainnet)
-  }, [chain?.id, networksList, appConfig.chainIdsSupported])
+  }, [chain?.id, networksList, supportedChainIds])
 
   return {
     networksList,

@@ -10,10 +10,13 @@ import {
   getErrorMessage
 } from '@oceanprotocol/lib'
 import { SvgWaves } from './SvgWaves'
-import { customProviderUrl, metadataEncryptionNodeUrl } from '../../app.config'
+import { customProviderUrl } from '../../app.config'
 import { Signer, ethers } from 'ethers'
 import { toast } from 'react-toastify'
-import { encryptDdoWithOceanNode } from './oceanNode'
+import {
+  encryptDdoWithOceanNode,
+  getMetadataEncryptionNodeUrl
+} from './oceanNode'
 
 // https://docs.opensea.io/docs/metadata-standards
 export interface NftMetadata {
@@ -128,6 +131,7 @@ export async function setNftMetadata(
   signer: Signer,
   signal: AbortSignal
 ): Promise<ethers.providers.TransactionResponse> {
+  const metadataEncryptionNodeUrl = getMetadataEncryptionNodeUrl(asset.chainId)
   let encryptedDdo
   try {
     encryptedDdo = metadataEncryptionNodeUrl
@@ -148,6 +152,7 @@ export async function setNftMetadata(
     LoggerInstance.error('[Encrypt Data] Error:', message)
     toast.error(message)
   }
+  if (!encryptedDdo) throw new Error('Could not encrypt asset metadata.')
   LoggerInstance.log('[setNftMetadata] Got encrypted DDO', encryptedDdo)
 
   const metadataHash = getHash(JSON.stringify(asset))
@@ -175,28 +180,33 @@ export async function setNFTMetadataAndTokenURI(
   accountId: string,
   signer: Signer,
   nftMetadata: NftMetadata | undefined,
-  signal: AbortSignal
+  signal: AbortSignal,
+  encryptedMetadata?: string
 ): Promise<ethers.providers.TransactionResponse> {
+  const metadataEncryptionNodeUrl = getMetadataEncryptionNodeUrl(asset.chainId)
   let encryptedDdo
   try {
-    encryptedDdo = metadataEncryptionNodeUrl
-      ? await encryptDdoWithOceanNode(
-          asset,
-          metadataEncryptionNodeUrl,
-          signer,
-          signal
-        )
-      : await ProviderInstance.encrypt(
-          asset,
-          asset.chainId,
-          customProviderUrl || asset.services[0].serviceEndpoint,
-          signal
-        )
+    encryptedDdo =
+      encryptedMetadata ||
+      (metadataEncryptionNodeUrl
+        ? await encryptDdoWithOceanNode(
+            asset,
+            metadataEncryptionNodeUrl,
+            signer,
+            signal
+          )
+        : await ProviderInstance.encrypt(
+            asset,
+            asset.chainId,
+            customProviderUrl || asset.services[0].serviceEndpoint,
+            signal
+          ))
   } catch (err) {
     const message = getErrorMessage(err.message)
     LoggerInstance.error('[Encrypt Data] Error:', message)
     toast.error(message)
   }
+  if (!encryptedDdo) throw new Error('Could not encrypt asset metadata.')
   LoggerInstance.log(
     '[setNFTMetadataAndTokenURI] Got encrypted DDO',
     encryptedDdo

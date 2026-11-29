@@ -6,6 +6,7 @@ import { getNetworkDisplayName } from '@hooks/useNetworkMetadata'
 import { getOceanConfig } from '../ocean'
 import { getSupportedChains } from './chains'
 import { chainIdsSupported } from '../../../app.config'
+import { useCaseChainIds } from '../../../chains.config'
 import { MetaMaskConnector } from 'wagmi/connectors/metaMask'
 import { jsonRpcProvider } from 'wagmi/providers/jsonRpc'
 import { EthersWalletConnector } from './EthersWalletConnector'
@@ -34,7 +35,10 @@ function getProvider() {
     }
   })
 }
-const supportedChains = getSupportedChains(chainIdsSupported)
+const supportedChains = getSupportedChains([
+  ...chainIdsSupported,
+  ...useCaseChainIds
+])
 const { chains, provider, webSocketProvider } = configureChains(
   supportedChains,
   [getProvider()]

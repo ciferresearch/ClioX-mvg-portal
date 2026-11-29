@@ -187,7 +187,7 @@ export default function AssetActions({
   return (
     <div className={styles.actions}>
       {asset.chainId === 11155420 ? (
-        process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA === 'true' && isCompute ? (
+        isCompute ? (
           <NodeCompute
             asset={asset}
             accountId={accountIdToUse}
@@ -195,8 +195,7 @@ export default function AssetActions({
           />
         ) : (
           <p>
-            Compute is available for OP Sepolia compute assets in the enabled
-            test environment.
+            Downloads for OP Sepolia access assets are currently unavailable.
           </p>
         )
       ) : isCompute ? (

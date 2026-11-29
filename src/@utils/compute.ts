@@ -402,10 +402,7 @@ export async function getComputeJobs(
         cancelToken
       ).then((result) => result?.computeJobs || [])
     })
-  if (
-    process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA === 'true' &&
-    selectedChains.includes(11155420)
-  )
+  if (selectedChains.includes(11155420))
     tasks.push({
       name: 'AgrospAI compute history',
       promise: getNodeComputeHistory(accountId, asset?.id, cancelToken)

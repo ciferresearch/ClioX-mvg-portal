@@ -65,7 +65,7 @@ const computeOptions: ServiceComputeOptions = {
 export const initialValues: FormPublishData = {
   user: {
     stepCurrent: 1,
-    chainId: 32457,
+    chainId: 11155420,
     accountId: ''
   },
   metadata: {

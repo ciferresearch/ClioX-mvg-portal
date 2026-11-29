@@ -9,7 +9,7 @@ import {
 } from 'react'
 import { Config, LoggerInstance, Purgatory } from '@oceanprotocol/lib'
 import { CancelToken } from 'axios'
-import { getAsset } from '@utils/aquarius'
+import { getMarketplaceAsset } from '@utils/aquarius'
 import { useCancelToken } from '@hooks/useCancelToken'
 import { getOceanConfig, sanitizeDevelopmentConfig } from '@utils/ocean'
 import { getAccessDetails } from '@utils/accessDetailsAndPricing'
@@ -113,7 +113,7 @@ function AssetProvider({
 
       LoggerInstance.log('[asset] Fetching asset...')
       setLoading(true)
-      const asset = await getAsset(did, token)
+      const asset = await getMarketplaceAsset(did, token)
       const isWhitelisted = isDDOWhitelisted(asset)
 
       if (!asset) {

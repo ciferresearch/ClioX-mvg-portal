@@ -23,11 +23,11 @@ import { getOceanConfig } from '@utils/ocean'
 import { validationSchema } from './_validation'
 import { useAbortController } from '@hooks/useAbortController'
 import { setNFTMetadataAndTokenURI } from '@utils/nft'
-import { encryptDdoWithOceanNode } from '@utils/oceanNode'
 import {
-  customProviderUrl,
-  metadataEncryptionNodeUrl
-} from '../../../app.config'
+  encryptDdoWithOceanNode,
+  getMetadataEncryptionNodeUrl
+} from '@utils/oceanNode'
+import { customProviderUrl } from '../../../app.config'
 import { useAccount, useNetwork, useSigner } from 'wagmi'
 import { useAutomation } from '../../@context/Automation/AutomationProvider'
 
@@ -161,6 +161,9 @@ export default function PublishPage({
       LoggerInstance.log('[publish] Got new DDO', ddo)
 
       let ddoEncrypted: string
+      const metadataEncryptionNodeUrl = getMetadataEncryptionNodeUrl(
+        ddo.chainId
+      )
       try {
         ddoEncrypted = metadataEncryptionNodeUrl
           ? await encryptDdoWithOceanNode(
@@ -233,7 +236,8 @@ export default function PublishPage({
         accountIdToUse,
         signerToUse,
         values.metadata.nft,
-        newAbortController()
+        newAbortController(),
+        ddoEncrypted
       )
       const tx = await res.wait()
       if (!tx?.transactionHash)

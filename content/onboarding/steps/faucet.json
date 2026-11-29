@@ -1,5 +1,5 @@
 {
-  "title": "Request test tokens",
-  "subtitle": "You can claim some test tokens for your address once every 12 hours.",
-  "body": "Click on the button below to request EURAU test payment tokens. You will receive both, the EURAU labelled network token as well as the payment token."
+  "title": "Get test ETH",
+  "subtitle": "Fund your wallet on OP Sepolia",
+  "body": "OP Sepolia uses test ETH to pay transaction fees when you publish assets."
 }

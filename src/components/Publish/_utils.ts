@@ -1,7 +1,6 @@
 import {
   Config,
   DDO,
-  FreCreationParams,
   generateDid,
   DatatokenCreateParams,
   DispenserCreationParams,
@@ -29,7 +28,6 @@ import {
 import {
   marketFeeAddress,
   publisherMarketOrderFee,
-  publisherMarketFixedSwapFee,
   defaultDatatokenTemplateIndex,
   customProviderUrl,
   defaultTermsAndConditionsUrl,
@@ -37,9 +35,9 @@ import {
   complianceUri,
   allowedGaiaXRegistryDomains,
   assetTitlePrefix,
-  assetTitleSeparator,
-  metadataEncryptionNodeUrl
+  assetTitleSeparator
 } from '../../../app.config'
+import { getMetadataEncryptionNodeUrl } from '@utils/oceanNode'
 import { sanitizeUrl } from '@utils/url'
 import { getContainerChecksum } from '@utils/docker'
 import axios from 'axios'
@@ -333,25 +331,26 @@ export async function createTokensAndPricing(
   config: Config,
   nftFactory: NftFactory
 ) {
-  if (values.user.chainId === 11155420) {
-    if (values.pricing.type !== 'free')
-      throw new Error(
-        'OP Sepolia integration currently supports Free test assets only.'
-      )
-    const url = new URL(metadataEncryptionNodeUrl || '')
-    if (
-      url.protocol !== 'https:' ||
-      ['localhost', '127.0.0.1'].includes(url.hostname)
+  if (values.user.chainId !== 11155420)
+    throw new Error('Switch your wallet to OP Sepolia before publishing.')
+  if (values.pricing.type !== 'free')
+    throw new Error(
+      'OP Sepolia publishing currently supports free assets only.'
     )
-      throw new Error(
-        'Configure a public HTTPS Clio-X test Node URL before publishing.'
-      )
-    const status = await axios.get(url.toString(), { timeout: 15000 })
-    if (!status.data.chainIds?.map(String).includes('11155420'))
-      throw new Error(
-        'The Clio-X metadata Node does not support OP Sepolia (11155420).'
-      )
-  }
+  const url = new URL(getMetadataEncryptionNodeUrl(values.user.chainId))
+  if (
+    url.protocol !== 'https:' ||
+    ['localhost', '127.0.0.1'].includes(url.hostname)
+  )
+    throw new Error(
+      'Configure a public HTTPS Ocean Node URL before publishing.'
+    )
+
+  const status = await axios.get(url.toString(), { timeout: 15000 })
+  if (!status.data.chainIds?.map(String).includes('11155420'))
+    throw new Error(
+      `${url.hostname} must support OP Sepolia (11155420) before publishing.`
+    )
   if (!nftFactory)
     throw new Error(
       'NFT factory is not ready. Please reconnect your wallet and try again.'
@@ -390,89 +389,32 @@ export async function createTokensAndPricing(
 
   LoggerInstance.log('[publish] Creating datatoken with ercParams', ercParams)
 
-  let erc721Address, datatokenAddress, txHash
-
-  switch (values.pricing.type) {
-    case 'fixed': {
-      if (!baseToken?.address)
-        throw new Error(
-          'Select a pricing token before creating a fixed-price asset.'
-        )
-
-      const freParams: FreCreationParams = {
-        fixedRateAddress: config.fixedRateExchangeAddress,
-        baseTokenAddress: process.env.NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS
-          ? process.env.NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS
-          : baseToken.address,
-        owner: accountId,
-        marketFeeCollector: marketFeeAddress,
-        baseTokenDecimals: process.env.NEXT_PUBLIC_OCEAN_TOKEN_ADDRESS
-          ? 18
-          : baseToken.decimals,
-        datatokenDecimals: 18,
-        fixedRate: values.pricing.price.toString(),
-        marketFee: publisherMarketFixedSwapFee,
-        withMint: true
-      }
-
-      LoggerInstance.log(
-        '[publish] Creating fixed pricing with freParams',
-        freParams
-      )
-
-      const result = await nftFactory.createNftWithDatatokenWithFixedRate(
-        nftCreateData,
-        ercParams,
-        freParams
-      )
-
-      const trxReceipt = await result.wait()
-      const nftCreatedEvent = getEventFromTx(trxReceipt, 'NFTCreated')
-      const tokenCreatedEvent = getEventFromTx(trxReceipt, 'TokenCreated')
-
-      erc721Address = nftCreatedEvent.args.newTokenAddress
-      datatokenAddress = tokenCreatedEvent.args.newTokenAddress
-      txHash = trxReceipt.transactionHash
-
-      LoggerInstance.log('[publish] createNftErcWithFixedRate tx', txHash)
-
-      break
-    }
-    case 'free': {
-      // maxTokens -  how many tokens cand be dispensed when someone requests . If maxTokens=2 then someone can't request 3 in one tx
-      // maxBalance - how many dt the user has in it's wallet before the dispenser will not dispense dt
-      // both will be just 1 for the market
-      const dispenserParams: DispenserCreationParams = {
-        dispenserAddress: config.dispenserAddress,
-        maxTokens: parseEther('1').toString(),
-        maxBalance: parseEther('1').toString(),
-        withMint: true,
-        allowedSwapper: ZERO_ADDRESS
-      }
-
-      LoggerInstance.log(
-        '[publish] Creating free pricing with dispenserParams',
-        dispenserParams
-      )
-
-      const result = await nftFactory.createNftWithDatatokenWithDispenser(
-        nftCreateData,
-        ercParams,
-        dispenserParams
-      )
-      const trxReceipt = await result.wait()
-      const nftCreatedEvent = getEventFromTx(trxReceipt, 'NFTCreated')
-      const tokenCreatedEvent = getEventFromTx(trxReceipt, 'TokenCreated')
-
-      erc721Address = nftCreatedEvent.args.newTokenAddress
-      datatokenAddress = tokenCreatedEvent.args.newTokenAddress
-      txHash = trxReceipt.transactionHash
-
-      LoggerInstance.log('[publish] createNftErcWithDispenser tx', txHash)
-
-      break
-    }
+  const dispenserParams: DispenserCreationParams = {
+    dispenserAddress: config.dispenserAddress,
+    maxTokens: parseEther('1').toString(),
+    maxBalance: parseEther('1').toString(),
+    withMint: true,
+    allowedSwapper: ZERO_ADDRESS
   }
+
+  LoggerInstance.log(
+    '[publish] Creating free pricing with dispenserParams',
+    dispenserParams
+  )
+
+  const result = await nftFactory.createNftWithDatatokenWithDispenser(
+    nftCreateData,
+    ercParams,
+    dispenserParams
+  )
+  const trxReceipt = await result.wait()
+  const nftCreatedEvent = getEventFromTx(trxReceipt, 'NFTCreated')
+  const tokenCreatedEvent = getEventFromTx(trxReceipt, 'TokenCreated')
+
+  const erc721Address = nftCreatedEvent.args.newTokenAddress
+  const datatokenAddress = tokenCreatedEvent.args.newTokenAddress
+  const txHash = trxReceipt.transactionHash
+  LoggerInstance.log('[publish] createNftErcWithDispenser tx', txHash)
 
   return { erc721Address, datatokenAddress, txHash }
 }

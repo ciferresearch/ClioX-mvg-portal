@@ -10,7 +10,6 @@ import { useCancelToken } from '@hooks/useCancelToken'
 import { LoggerInstance } from '@oceanprotocol/lib'
 import { useAccount } from 'wagmi'
 import { useAutomation } from '../../../@context/Automation/AutomationProvider'
-import Button from '@shared/atoms/Button'
 
 interface HistoryTab {
   title: string
@@ -73,7 +72,7 @@ export default function HistoryPage({
 }): ReactElement {
   const { address: accountId } = useAccount()
   const { autoWallet } = useAutomation()
-  const { chainIds, setChainIds } = useUserPreferences()
+  const { chainIds } = useUserPreferences()
   const newCancelToken = useCancelToken()
 
   const [refetchJobs, setRefetchJobs] = useState(false)
@@ -184,15 +183,6 @@ export default function HistoryPage({
 
   return (
     <>
-      {process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA === 'true' &&
-        !chainIds.includes(11155420) && (
-          <Button
-            style="text"
-            onClick={() => setChainIds([...chainIds, 11155420])}
-          >
-            Include OP Sepolia jobs
-          </Button>
-        )}
       {jobsError && <p role="alert">{jobsError}</p>}
       <Tabs
         items={tabs}

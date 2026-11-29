@@ -5,7 +5,7 @@ import { getOceanConfig } from './ocean'
 import { OrdersData_orders as OrdersData } from '../@types/subgraph/OrdersData'
 import { OpcFeesQuery as OpcFeesData } from '../@types/subgraph/OpcFeesQuery'
 import appConfig from '../../app.config'
-import { chains } from '../../chains.config'
+import { chains, useCaseChainIds } from '../../chains.config'
 import { ethers } from 'ethers'
 
 const UserTokenOrders = gql`
@@ -72,15 +72,19 @@ export function getSubgraphUri(chainId: number): string {
 
 export function getQueryContext(chainId: number): OperationContext {
   try {
-    if (!appConfig.chainIdsSupported.includes(chainId))
+    if (
+      !appConfig.chainIdsSupported.includes(chainId) &&
+      !useCaseChainIds.includes(chainId)
+    )
       throw Object.assign(
         new Error('network not supported, query context cancelled')
       )
 
+    const subgraphUri = getSubgraphUri(chainId)
+    if (!subgraphUri) return
+
     const queryContext: OperationContext = {
-      url: `${getSubgraphUri(
-        Number(chainId)
-      )}/subgraphs/name/oceanprotocol/ocean-subgraph`,
+      url: `${subgraphUri}/subgraphs/name/oceanprotocol/ocean-subgraph`,
       requestPolicy: 'network-only'
     }
     return queryContext
@@ -94,6 +98,7 @@ export async function fetchData(
   variables: any,
   context: OperationContext
 ): Promise<any> {
+  if (!context) return null
   try {
     const client = getUrqlClientInstance()
 

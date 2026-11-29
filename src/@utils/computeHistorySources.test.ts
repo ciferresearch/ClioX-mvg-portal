@@ -8,14 +8,8 @@ jest.mock('./aquarius', () => ({}))
 jest.mock('./provider', () => ({}))
 jest.mock('./assetConvertor', () => ({}))
 jest.mock('./ddo', () => ({}))
-const oldFlag = process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA
 beforeEach(() => {
   jest.clearAllMocks()
-  process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA = 'true'
-})
-afterAll(() => {
-  if (oldFlag === undefined) delete process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA
-  else process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA = oldFlag
 })
 
 test('loads OP Sepolia jobs without querying subgraph orders', async () => {
@@ -39,8 +33,7 @@ test('keeps Node jobs when the legacy subgraph fails', async () => {
   expect(result.error).toContain('legacy unavailable')
 })
 
-test('does not call Node history when the preview integration is disabled', async () => {
-  process.env.NEXT_PUBLIC_ENABLE_OP_SEPOLIA = 'false'
+test('keeps legacy history for Use Cases on their own chain', async () => {
   ;(fetchDataForMultipleChains as jest.Mock).mockResolvedValue([])
   await getComputeJobs([32456], '0x123')
   expect(getNodeComputeHistory).not.toHaveBeenCalled()

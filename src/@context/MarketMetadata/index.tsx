@@ -20,6 +20,8 @@ import {
 } from '@utils/subgraph'
 import { LoggerInstance } from '@oceanprotocol/lib'
 import { useNetwork, useConnect } from 'wagmi'
+import { useRouter } from 'next/router'
+import { useCaseChainIds } from '../../../chains.config'
 
 const MarketMetadataContext = createContext({} as MarketMetadataProviderValue)
 
@@ -30,6 +32,7 @@ function MarketMetadataProvider({
 }): ReactElement {
   const { isLoading } = useConnect()
   const { chain } = useNetwork()
+  const isUseCase = useRouter()?.pathname?.startsWith('/usecases/')
 
   const [opcFees, setOpcFees] = useState<OpcFee[]>()
   const [approvedBaseTokens, setApprovedBaseTokens] = useState<TokenInfo[]>()
@@ -37,16 +40,14 @@ function MarketMetadataProvider({
   useEffect(() => {
     async function getOpcData() {
       const opcData = []
-      for (let i = 0; i < appConfig.chainIdsSupported.length; i++) {
-        // Node-native OP Sepolia has no legacy Ocean subgraph configured.
-        if (appConfig.chainIdsSupported[i] === 11155420) continue
+      for (const chainId of isUseCase ? useCaseChainIds : []) {
         const response: OperationResult<OpcQuery> = await fetchData(
           opcQuery,
           null,
-          getQueryContext(appConfig.chainIdsSupported[i])
+          getQueryContext(chainId)
         )
         opcData.push({
-          chainId: appConfig.chainIdsSupported[i],
+          chainId,
           approvedTokens: response.data?.opc?.approvedTokens?.map(
             (token) => token.address
           ),
@@ -62,7 +63,7 @@ function MarketMetadataProvider({
       setOpcFees(opcData)
     }
     getOpcData()
-  }, [])
+  }, [isUseCase])
 
   const getOpcFeeForToken = useCallback(
     (tokenAddress: string, chainId: number): string => {
@@ -94,8 +95,11 @@ function MarketMetadataProvider({
 
   useEffect(() => {
     if (isLoading) return
-    getApprovedBaseTokens(chain?.id || 32457)
-  }, [chain?.id, getApprovedBaseTokens, isLoading])
+    const supported = isUseCase ? useCaseChainIds : appConfig.chainIdsSupported
+    getApprovedBaseTokens(
+      supported.includes(chain?.id) ? chain.id : supported[0]
+    )
+  }, [chain?.id, getApprovedBaseTokens, isLoading, isUseCase])
 
   return (
     <MarketMetadataContext.Provider

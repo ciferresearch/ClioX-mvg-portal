@@ -63,6 +63,12 @@ npm start
 This will start the development server under
 `http://localhost:8000`.
 
+### Clio-X Node
+
+The Clio-X Marketplace uses OP Sepolia (`11155420`). It reads asset metadata from the configured Clio-X node and uses that node to encrypt DDOs for Publish and Edit. AgrospAI provides the OP Sepolia file and compute services. The Clio-X Use Cases retain their existing chain and provider configuration.
+
+Set `NEXT_PUBLIC_CLIOX_NODE_URL=https://chris-pc-node-test.cliox.org` in Vercel Preview until `https://node.cliox.org` advertises chain `11155420`. The older `NEXT_PUBLIC_METADATA_ENCRYPTION_NODE_URL` setting is accepted when the new setting is absent. Verify the deployment by searching for an indexed OP Sepolia `did:op` and opening the result. The configured Clio-X node serves the DDO, and the Compute tab queries AgrospAI for available environments.
+
 ### Local components with Barge
 
 Using the `ocean-market` with `barge` components is recommended for advanced users, if you are new we advice you to use the `ocean-market` first with remote networks. If you prefer to connect to locally running components instead of remote connections, you can spin up [`barge`](https://github.com/oceanprotocol/barge) and use a local Ganache network in another terminal before running `npm start`. To fully test all [The Graph](https://thegraph.com) integrations, you have to start barge with the local Graph node:

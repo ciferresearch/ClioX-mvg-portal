@@ -31,5 +31,8 @@ export const getSupportedChains = (chainIdsSupported: number[]): Chain[] => {
     })
     .flat() as Chain[]
 
-  return [...wagmiChainsFiltered, ...additionalChains]
+  return [
+    ...wagmiChainsFiltered,
+    ...additionalChains.filter((chain) => chainIdsSupported.includes(chain.id))
+  ]
 }

@@ -5,8 +5,10 @@ import { OrdersData_orders as OrdersData } from '../../@types/subgraph/OrdersDat
 import {
   metadataCacheUri,
   allowDynamicPricing,
+  clioxNodeUrl,
   metadataEncryptionNodeUrl
 } from '../../../app.config'
+import { CLIOX_NODE_CHAIN_ID } from '../oceanNode'
 import {
   FilterByTypeOptions,
   SortDirectionOptions,
@@ -259,7 +261,7 @@ export function transformQueryResult(
   result.aggregations = queryResult.aggregations
   // Temporary fix to handle old Aquarius deployment
   result.totalResults =
-    queryResult.hits.total?.value ||
+    queryResult.hits.total?.value ??
     (queryResult.hits.total as unknown as number)
 
   result.totalPages =
@@ -295,6 +297,7 @@ export async function queryMetadata(
 
 type OceanNodeSearchResult = {
   found?: number
+  request_params?: { per_page?: number }
   hits?: Array<{ document?: Asset }>
 }
 
@@ -332,22 +335,18 @@ function normalizeOceanNodeAsset(asset: Asset): Asset {
   }
 }
 
-export async function getOceanNodeAssets(
+async function queryOceanNodeAssets(
+  nodeUrl: string,
   cancelToken?: CancelToken
 ): Promise<Asset[]> {
-  if (!metadataEncryptionNodeUrl) return []
-
   try {
     const seen = new Set<string>()
     const assets: Asset[] = []
     for (let page = 1; page <= 100; page++) {
       const response = await axios.post<OceanNodeSearchResult[]>(
-        `${metadataEncryptionNodeUrl.replace(
-          /\/$/,
-          ''
-        )}/api/aquarius/assets/metadata/query`,
+        `${nodeUrl.replace(/\/+$/, '')}/api/aquarius/assets/metadata/query`,
         { q: '*', filter_by: '', page },
-        { cancelToken }
+        { cancelToken, timeout: 8000 }
       )
       const groups = response.data || []
       for (const group of groups) {
@@ -357,7 +356,14 @@ export async function getOceanNodeAssets(
           assets.push(normalizeOceanNodeAsset(hit.document))
         }
       }
-      if (groups.every((group) => page * 250 >= (group.found || 0))) break
+      if (
+        groups.every(
+          (group) =>
+            !group.hits?.length ||
+            page * (group.request_params?.per_page || 250) >= (group.found || 0)
+        )
+      )
+        break
     }
     return assets
   } catch (error) {
@@ -368,19 +374,40 @@ export async function getOceanNodeAssets(
   }
 }
 
+export async function getOceanNodeAssets(
+  cancelToken?: CancelToken,
+  chainIds?: number[]
+): Promise<Asset[]> {
+  if (chainIds && !chainIds.includes(CLIOX_NODE_CHAIN_ID)) return []
+  const nodeUrls = new Set(
+    [clioxNodeUrl, metadataEncryptionNodeUrl]
+      .filter(Boolean)
+      .map((url: string) => url.replace(/\/+$/, ''))
+  )
+  const results = await Promise.all(
+    [...nodeUrls].map((nodeUrl) => queryOceanNodeAssets(nodeUrl, cancelToken))
+  )
+  return [
+    ...new Map(
+      results
+        .reverse()
+        .flat()
+        .filter((asset) => asset.chainId === CLIOX_NODE_CHAIN_ID)
+        .map((asset) => [asset.id, asset])
+    ).values()
+  ]
+}
+
 /** Strict lookup on the configured ClioX Node; no legacy cache fallback. */
 export async function getOceanNodeAsset(
   did: string,
   cancelToken?: CancelToken
 ): Promise<Asset> {
   if (!isValidDid(did)) throw new Error('Enter a complete asset DID.')
-  if (!metadataEncryptionNodeUrl)
+  if (!clioxNodeUrl)
     throw new Error('The ClioX metadata Node URL is not configured.')
   const response = await axios.get<Asset>(
-    `${metadataEncryptionNodeUrl.replace(
-      /\/$/,
-      ''
-    )}/api/aquarius/assets/ddo/${did}`,
+    `${clioxNodeUrl.replace(/\/$/, '')}/api/aquarius/assets/ddo/${did}`,
     { cancelToken }
   )
   if (response.status !== 200 || response.data?.id !== did)
@@ -428,6 +455,28 @@ export async function getAsset(
   }
 }
 
+export async function getMarketplaceAsset(
+  did: string,
+  cancelToken?: CancelToken
+): Promise<Asset> {
+  if (!isValidDid(did)) return
+  const urls = new Set(
+    [clioxNodeUrl, metadataEncryptionNodeUrl].filter(Boolean)
+  )
+  for (const nodeUrl of urls) {
+    try {
+      const { data } = await axios.get<Asset>(
+        `${nodeUrl.replace(/\/+$/, '')}/api/aquarius/assets/ddo/${did}`,
+        { cancelToken, timeout: 5000 }
+      )
+      if (data?.id === did && data.chainId === CLIOX_NODE_CHAIN_ID)
+        return normalizeOceanNodeAsset(data)
+    } catch (error) {
+      if (axios.isCancel(error)) return
+    }
+  }
+}
+
 export async function getAssetsNames(
   didList: string[],
   cancelToken: CancelToken
@@ -457,7 +506,6 @@ export async function getAssetsFromDids(
   if (didList?.length === 0 || chainIds?.length === 0) return []
 
   try {
-    const orderedDDOListByDIDList: Asset[] = []
     const baseQueryparams = {
       chainIds,
       filters: [getFilterTerm('_id', didList)],
@@ -466,11 +514,20 @@ export async function getAssetsFromDids(
     const query = generateBaseQuery(baseQueryparams)
     const result = await queryMetadata(query, cancelToken)
 
-    didList.forEach((did: string) => {
-      const ddo = result.results.find((ddo: Asset) => ddo.id === did)
-      if (ddo) orderedDDOListByDIDList.push(ddo)
-    })
-    return orderedDDOListByDIDList
+    const assets = new Map(
+      (result?.results || []).map((asset) => [asset.id, asset])
+    )
+    const missing = [...new Set(didList.filter((did) => !assets.has(did)))]
+    if (clioxNodeUrl && chainIds.includes(CLIOX_NODE_CHAIN_ID)) {
+      const resolved = await Promise.all(
+        missing.map((did) => getMarketplaceAsset(did, cancelToken))
+      )
+      for (const asset of resolved) {
+        if (asset && chainIds.includes(asset.chainId) && asset.nft?.state !== 5)
+          assets.set(asset.id, asset)
+      }
+    }
+    return didList.map((did) => assets.get(did)).filter(Boolean)
   } catch (error) {
     LoggerInstance.error(error.message)
   }
@@ -578,13 +635,15 @@ export async function getPublishedAssets(
     query.size = (Number(page) || 1) * 9
     const [legacyResult, allNodeAssets] = await Promise.all([
       queryMetadata(query, cancelToken),
-      getOceanNodeAssets(cancelToken)
+      getOceanNodeAssets(cancelToken, chainIds)
     ])
 
     const nodeAssets = allNodeAssets
       .filter(
         (asset) => asset.nft?.owner?.toLowerCase() === accountId.toLowerCase()
       )
+      .filter((asset) => ignorePurgatory || !asset.purgatory?.state)
+      .filter((asset) => ignoreState || asset.nft?.state !== 5)
       .filter((asset) => chainIds.includes(asset.chainId))
       .sort(
         (a, b) =>
