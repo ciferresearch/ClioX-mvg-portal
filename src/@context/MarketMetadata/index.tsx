@@ -41,11 +41,14 @@ function MarketMetadataProvider({
     async function getOpcData() {
       const opcData = []
       for (const chainId of isUseCase ? useCaseChainIds : []) {
+        const context = getQueryContext(chainId)
+        if (!context) continue
         const response: OperationResult<OpcQuery> = await fetchData(
           opcQuery,
           null,
-          getQueryContext(chainId)
+          context
         )
+        if (!response?.data?.opc) continue
         opcData.push({
           chainId,
           approvedTokens: response.data?.opc?.approvedTokens?.map(

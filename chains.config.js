@@ -112,7 +112,7 @@ const getSupportedChainIds = () => {
   return getDefaultChainIds()
 }
 
-const useCaseChainIds = [32456]
+const useCaseChainIds = getSupportedChainIds()
 
 const getCustomChainIds = () => {
   return [...new Set(chains.filter((c) => c.isCustom).map((c) => c.chainId))]

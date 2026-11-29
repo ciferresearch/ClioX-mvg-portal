@@ -1,14 +1,13 @@
 import { LoggerInstance, ProviderInstance } from '@oceanprotocol/lib'
-import { ReactElement, useCallback, useEffect, useState } from 'react'
+import { ReactElement, useEffect, useState } from 'react'
 import { toast, Id } from 'react-toastify'
 import {
   showUploadingToast,
   updateToastError,
   updateToastSuccess
 } from '../../../@utils/toast'
-import { useAccount, useSigner } from 'wagmi'
+import { useSigner } from 'wagmi'
 import { useAutomation } from '../../../@context/Automation/AutomationProvider'
-import { useUserPreferences } from '../../../@context/UserPreferences'
 import { useCancelToken } from '../../../@hooks/useCancelToken'
 import { useUseCases } from '../../../@context/UseCases'
 import Accordion from '../../@shared/Accordion'
@@ -21,7 +20,8 @@ import { ChatbotResult } from './_types'
 import { chatbotApi, ChatbotUseCaseData } from '../../../@utils/chatbot'
 
 import { getAsset } from '../../../@utils/aquarius'
-import { getComputeJobs } from '../../../@utils/compute'
+import { getNodeUseCaseResults } from '@utils/useCaseCompute'
+import { useUseCaseComputeJobs } from '@hooks/useUseCaseComputeJobs'
 
 export type AssistantState =
   | 'connecting'
@@ -39,15 +39,9 @@ export default function JobList(props: {
   onStatusChange?: (s: AssistantState) => void
   onForceRefresh?: () => void
 }): ReactElement {
-  const { chainIds } = useUserPreferences()
-  const chatbotAlgoDids: string[] = (
-    Object.values(props.algoDidsByChain) as (string | string[])[]
-  ).flat()
-  const chatbotDatasetDids: string[] = props.datasetDidsByChain
-    ? Object.values(props.datasetDidsByChain).flat()
-    : []
-
-  const { address: accountId } = useAccount()
+  const { jobs, isConfigured, isLoadingJobs, historyError, refetchJobs } =
+    useUseCaseComputeJobs(props.algoDidsByChain, props.datasetDidsByChain)
+  const { namespace, setChatbotData } = props
   const { data: signer } = useSigner()
   const { autoWallet } = useAutomation()
 
@@ -59,97 +53,25 @@ export default function JobList(props: {
     deleteChatbot
   } = useUseCases()
 
-  const [jobs, setJobs] = useState<ComputeJobMetaData[]>([])
-  const [refetchJobs, setRefetchJobs] = useState(false)
-  const [isLoadingJobs, setIsLoadingJobs] = useState(false)
   const [isUploadingKnowledge, setIsUploadingKnowledge] = useState(false)
   const newCancelToken = useCancelToken()
 
   // Restore data from IndexedDB when component mounts or data changes
   useEffect(() => {
     if (chatbotList) {
-      const filtered = chatbotList.filter(
-        (row) => row.namespace === props.namespace
-      )
-      props.setChatbotData(filtered)
+      const filtered = chatbotList.filter((row) => row.namespace === namespace)
+      setChatbotData(filtered)
     }
-  }, [chatbotList, props.namespace, props.setChatbotData])
-
-  const fetchJobs = useCallback(async () => {
-    if (!accountId) return
-
-    try {
-      setIsLoadingJobs(true)
-
-      // Fetch computeJobs for current account
-      const baseRes = await getComputeJobs(
-        chainIds,
-        accountId,
-        null,
-        newCancelToken()
-      )
-
-      let merged = baseRes?.computeJobs || []
-      let loaded = baseRes?.isLoaded
-
-      // If auto wallet is different address, fetch and merge
-      const autoAddr = autoWallet?.address
-      if (autoAddr && autoAddr.toLowerCase() !== accountId.toLowerCase()) {
-        const autoRes = await getComputeJobs(
-          chainIds,
-          autoAddr,
-          null,
-          newCancelToken()
-        )
-        merged = merged.concat(autoRes?.computeJobs || [])
-        loaded = loaded && autoRes?.isLoaded
-      }
-
-      // Dedupe by jobId only, then filter for this use case
-      const deduped = Array.from(
-        new Map(merged.map((j) => [j.jobId, j])).values()
-      )
-      const filtered = deduped.filter((job) => {
-        if (!chatbotAlgoDids.includes(job.algoDID)) return false
-        if (job.status !== 70) return false
-        // Optional dataset DID filter: only show jobs whose input dataset
-        // is in the allowlist for this use case. Jobs without an inputDID
-        // are intentionally excluded (fail-closed): if we cannot verify the
-        // dataset, we should not surface the job under this use case.
-        if (chatbotDatasetDids.length > 0) {
-          const inputs = job.inputDID ?? []
-          if (!inputs.some((did) => chatbotDatasetDids.includes(did))) {
-            return false
-          }
-        }
-        return true
-      })
-
-      setJobs(filtered)
-      setIsLoadingJobs(!loaded)
-    } catch (error) {
-      LoggerInstance.error((error as Error).message)
-      setIsLoadingJobs(false)
-    }
-  }, [
-    chainIds,
-    chatbotAlgoDids,
-    chatbotDatasetDids,
-    accountId,
-    autoWallet,
-    newCancelToken
-  ])
-
-  useEffect(() => {
-    fetchJobs()
-  }, [refetchJobs, chainIds])
+  }, [chatbotList, namespace, setChatbotData])
 
   const addComputeResultToUseCaseDB = async (job: ComputeJobMetaData) => {
+    if (isUploadingKnowledge) return
+
     // Namespace-scoped existing rows
-    const nsRows = chatbotList.filter(
+    const nsRows = chatbotList?.filter(
       (row) => row.namespace === props.namespace
     )
-    if (nsRows.find((row) => row.job.jobId === job.jobId)) {
+    if (nsRows?.find((row) => row.job.jobId === job.jobId)) {
       toast.info(
         'This compute job result is already being used by the chatbot.'
       )
@@ -165,49 +87,71 @@ export default function JobList(props: {
       // Show an info toast while uploading knowledge; update it on success/error
       uploadToastId = showUploadingToast('Uploading knowledge…')
 
-      const datasetDDO = await getAsset(job.inputDID[0], newCancelToken())
       const signerToUse =
         job.owner.toLowerCase() === autoWallet?.address.toLowerCase()
           ? autoWallet
           : signer
 
-      // Determine correct result index: prefer a file named "final_output"
-      const results = Array.isArray(job.results) ? job.results : []
-      let resultIndex = 0
-      if (results.length > 0) {
-        const byName = results.findIndex(
-          (r: any) =>
-            typeof r?.filename === 'string' &&
-            r.filename.toLowerCase().includes('final_output')
+      if (!signerToUse)
+        throw new Error('Connect the wallet that owns this compute job.')
+
+      let fileContent: string
+      let resultFilename: string
+      if (job.isOceanNodeJob) {
+        const [result] = await getNodeUseCaseResults(
+          job,
+          signerToUse,
+          (path) => {
+            const name = path.split('/').pop().toLowerCase()
+            return name.startsWith('final_output') && name.endsWith('.json')
+          }
         )
-        if (byName !== -1) {
-          resultIndex = byName
-        } else {
-          // fallback: pick the last item of type 'output' if available
-          for (let i = results.length - 1; i >= 0; i--) {
-            const r: any = results[i]
-            if (r?.type === 'output') {
-              resultIndex = i
-              break
+        fileContent = result.content
+        resultFilename = result.filename
+      } else {
+        const datasetDDO = await getAsset(job.inputDID[0], newCancelToken())
+        const endpoint = datasetDDO?.services[0]?.serviceEndpoint
+        if (!endpoint)
+          throw new Error('The dataset compute provider is unavailable.')
+        // Determine correct result index: prefer a file named "final_output"
+        const results = Array.isArray(job.results) ? job.results : []
+        let resultIndex = 0
+        if (results.length > 0) {
+          const byName = results.findIndex(
+            (r) =>
+              typeof r?.filename === 'string' &&
+              r.filename.toLowerCase().includes('final_output')
+          )
+          if (byName !== -1) {
+            resultIndex = byName
+          } else {
+            // fallback: pick the last item of type 'output' if available
+            for (let i = results.length - 1; i >= 0; i--) {
+              const r = results[i]
+              if (r?.type === 'output') {
+                resultIndex = i
+                break
+              }
             }
           }
         }
+
+        const url = await ProviderInstance.getComputeResultUrl(
+          endpoint,
+          signerToUse,
+          job.jobId,
+          resultIndex
+        )
+
+        const response = await fetch(url)
+
+        if (!response.ok) {
+          throw new Error(`HTTP error! status: ${response.status}`)
+        }
+
+        fileContent = await response.text()
+        resultFilename = results[resultIndex]?.filename || '#' + resultIndex
       }
-
-      const url = await ProviderInstance.getComputeResultUrl(
-        datasetDDO.services[0].serviceEndpoint,
-        signerToUse,
-        job.jobId,
-        resultIndex
-      )
-
-      const response = await fetch(url)
-
-      if (!response.ok) {
-        throw new Error(`HTTP error! status: ${response.status}`)
-      }
-
-      const fileContent = await response.text()
 
       // Check if the content looks like a traceback or error message
       if (
@@ -244,9 +188,7 @@ export default function JobList(props: {
               entities: [],
               description: `Knowledge from compute job: ${
                 job.assetName || job.jobId
-              } (result: ${
-                results[resultIndex]?.filename || `#${resultIndex}`
-              })`
+              } (result: ${resultFilename})`
             }
           }
         ]
@@ -305,7 +247,12 @@ export default function JobList(props: {
     } catch (error) {
       LoggerInstance.error('❌ Failed to process compute job:', error as any)
       // Ensure the loading toast transitions and auto-closes
-      updateToastError(uploadToastId, 'Could not process compute job result')
+      updateToastError(
+        uploadToastId,
+        error instanceof Error
+          ? error.message
+          : 'Could not process compute job result'
+      )
       setIsUploadingKnowledge(false)
       props.onStatusChange?.('no-knowledge')
     }
@@ -398,7 +345,7 @@ export default function JobList(props: {
       }
     }
 
-    const viewContainsResult = chatbotList.find(
+    const viewContainsResult = chatbotList?.find(
       (row) => row.job.jobId === job.jobId && row.namespace === props.namespace
     )
 
@@ -414,13 +361,24 @@ export default function JobList(props: {
   return (
     <div className={styles.accordionWrapper}>
       <Accordion title="Compute Jobs" defaultExpanded>
-        <ComputeJobs
-          jobs={jobs}
-          isLoading={isLoadingJobs}
-          refetchJobs={() => setRefetchJobs(!refetchJobs)}
-          getActions={getCustomActionsPerComputeJob}
-          hideDetails
-        />
+        {historyError && (
+          <p role="alert">
+            Could not load all compute jobs. Refresh to try again.
+          </p>
+        )}
+        {isConfigured ? (
+          <ComputeJobs
+            jobs={jobs}
+            isLoading={isLoadingJobs}
+            refetchJobs={refetchJobs}
+            getActions={getCustomActionsPerComputeJob}
+            hideDetails
+          />
+        ) : (
+          <p>
+            This chatbot project is waiting for compute assets on OP Sepolia.
+          </p>
+        )}
 
         <div className={styles.actions}>
           <Button onClick={() => clearData()} disabled={isUploadingKnowledge}>

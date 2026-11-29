@@ -1,0 +1,136 @@
+import type { Signer } from 'ethers'
+import JSZip from 'jszip'
+import { getNodeJob, getNodeResult, OP_SEPOLIA } from '@utils/nodeCompute'
+import { getNodeUseCaseResults, matchesUseCaseJob } from '@utils/useCaseCompute'
+import {
+  TEXT_ANALYSIS_ALGO_DIDS,
+  TEXT_ANALYSIS_DATASET_DIDS
+} from '../../TextAnalysis/_constants'
+import { getVisualizationResults } from './computeResults'
+
+jest.mock('@utils/nodeCompute', () => ({
+  ...jest.requireActual('@utils/nodeCompute'),
+  getNodeJob: jest.fn(),
+  getNodeResult: jest.fn()
+}))
+jest.mock('@utils/aquarius', () => ({ getAsset: jest.fn() }))
+
+const signer = {} as Signer
+const job: ComputeJobMetaData = {
+  isOceanNodeJob: true,
+  networkId: OP_SEPOLIA,
+  algoDID: TEXT_ANALYSIS_ALGO_DIDS[OP_SEPOLIA][0],
+  inputDID: TEXT_ANALYSIS_DATASET_DIDS[OP_SEPOLIA],
+  jobId: 'engine-enron-job',
+  owner: '0x123',
+  dateCreated: '100',
+  dateFinished: '110',
+  status: 71,
+  statusText: 'Job settling',
+  terminationDetails: { exitCode: 0 },
+  assetName: 'Clio-X | Enron Email dataset',
+  assetDtSymbol: 'ENRON',
+  expireTimestamp: 0,
+  results: []
+}
+
+beforeEach(() => {
+  jest.resetAllMocks()
+})
+
+test('only accepts a successful OP Sepolia job with both configured Enron DIDs', () => {
+  const matches = (entry: ComputeJobMetaData) =>
+    matchesUseCaseJob(
+      entry,
+      TEXT_ANALYSIS_ALGO_DIDS,
+      TEXT_ANALYSIS_DATASET_DIDS
+    )
+
+  expect(matches(job)).toBe(true)
+  expect(matches({ ...job, status: 70 })).toBe(true)
+  expect(matches({ ...job, inputDID: [] })).toBe(false)
+  expect(matches({ ...job, algoDID: 'different-algorithm' })).toBe(false)
+  expect(matches({ ...job, networkId: 32456 })).toBe(false)
+  expect(matches({ ...job, terminationDetails: { exitCode: 1 } })).toBe(false)
+})
+
+test('imports the Enron ZIP using the result index returned by AgrospAI', async () => {
+  jest.mocked(getNodeJob).mockResolvedValue({
+    ...job,
+    results: [{ type: 'output', filename: 'outputs.zip', index: 3 }]
+  })
+  const zip = new JSZip()
+  zip.file(
+    'outputs/wordcloud.json',
+    '{"wordCloudData":[{"value":"email","count":2}]}'
+  )
+  zip.file('outputs/document_summary.json', '{"totalDocuments":2}')
+  zip.file('outputs/date_distribution.csv', 'time,count\n2026-11-25,2\n')
+  zip.file('outputs/email_distribution.csv', 'emails_per_day\n2\n')
+  zip.file('outputs/cliox-input-contract.json', '{"diagnostic":true}')
+  const contents = await zip.generateAsync({ type: 'arraybuffer' })
+  jest.mocked(getNodeResult).mockResolvedValue({
+    arrayBuffer: async () => contents
+  } as Blob)
+
+  await expect(getVisualizationResults(job, signer)).resolves.toEqual([
+    { wordcloud: { wordCloudData: [{ value: 'email', count: 2 }] } },
+    { documentSummary: { totalDocuments: 2 } },
+    { dataDistribution: 'time,count\n2026-11-25,2\n' },
+    { emailDistribution: 'emails_per_day\n2\n' }
+  ])
+  expect(getNodeJob).toHaveBeenCalledWith(job.jobId)
+  expect(getNodeResult).toHaveBeenCalledTimes(1)
+  expect(getNodeResult).toHaveBeenCalledWith(job.jobId, 3, signer)
+})
+
+test('reads a chatbot JSON file from the output archive and skips logs', async () => {
+  const zip = new JSZip()
+  zip.file(
+    'outputs/final_output.json',
+    '[{"id":"1","content":"A knowledge chunk"}]'
+  )
+  zip.file('outputs/algorithm.log', 'Task finished')
+  const contents = await zip.generateAsync({ type: 'arraybuffer' })
+  jest.mocked(getNodeResult).mockResolvedValue({
+    arrayBuffer: async () => contents
+  } as Blob)
+
+  await expect(
+    getNodeUseCaseResults(
+      {
+        ...job,
+        results: [
+          {
+            type: 'algorithmLog',
+            index: 2,
+            filename: 'algorithm.log',
+            filesize: 10
+          },
+          { type: 'output', index: 3, filename: 'outputs.zip', filesize: 30 }
+        ]
+      },
+      signer,
+      (name) => name.endsWith('/final_output.json')
+    )
+  ).resolves.toEqual([
+    {
+      filename: 'outputs/final_output.json',
+      content: '[{"id":"1","content":"A knowledge chunk"}]'
+    }
+  ])
+  expect(getNodeResult).toHaveBeenCalledTimes(1)
+  expect(getNodeResult).toHaveBeenCalledWith(job.jobId, 3, signer)
+})
+
+test('reports unavailable results without signing a request for a log', async () => {
+  jest.mocked(getNodeJob).mockResolvedValue({
+    ...job,
+    results: [{ type: 'algorithmLog', filename: 'algorithm.log', index: 2 }]
+  })
+
+  await expect(getVisualizationResults(job, signer)).rejects.toThrow(
+    'No result files are available from the compute node.'
+  )
+  expect(getNodeResult).not.toHaveBeenCalled()
+})
