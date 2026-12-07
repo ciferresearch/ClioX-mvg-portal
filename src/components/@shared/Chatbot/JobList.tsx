@@ -20,7 +20,7 @@ import { ChatbotResult } from './_types'
 import { chatbotApi, ChatbotUseCaseData } from '../../../@utils/chatbot'
 
 import { getAsset } from '../../../@utils/aquarius'
-import { getNodeUseCaseResults } from '@utils/useCaseCompute'
+import { getChatbotKnowledgeResult } from './knowledgeResult'
 import { useUseCaseComputeJobs } from '@hooks/useUseCaseComputeJobs'
 
 export type AssistantState =
@@ -98,14 +98,7 @@ export default function JobList(props: {
       let fileContent: string
       let resultFilename: string
       if (job.isOceanNodeJob) {
-        const [result] = await getNodeUseCaseResults(
-          job,
-          signerToUse,
-          (path) => {
-            const name = path.split('/').pop().toLowerCase()
-            return name.startsWith('final_output') && name.endsWith('.json')
-          }
-        )
+        const result = await getChatbotKnowledgeResult(job, signerToUse)
         fileContent = result.content
         resultFilename = result.filename
       } else {

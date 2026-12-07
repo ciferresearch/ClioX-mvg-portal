@@ -1,7 +1,12 @@
 import type { Signer } from 'ethers'
 import JSZip from 'jszip'
 import { getNodeJob, getNodeResult, OP_SEPOLIA } from '@utils/nodeCompute'
-import { getNodeUseCaseResults, matchesUseCaseJob } from '@utils/useCaseCompute'
+import { matchesUseCaseJob } from '@utils/useCaseCompute'
+import { getChatbotKnowledgeResult } from '../Chatbot/knowledgeResult'
+import {
+  CAMEROON_CHATBOT_ALGO_DIDS,
+  CAMEROON_CHATBOT_DATASET_DIDS
+} from '../../ChatbotCameroon/_constants'
 import {
   TEXT_ANALYSIS_ALGO_DIDS,
   TEXT_ANALYSIS_DATASET_DIDS
@@ -97,7 +102,7 @@ test('reads a chatbot JSON file from the output archive and skips logs', async (
   } as Blob)
 
   await expect(
-    getNodeUseCaseResults(
+    getChatbotKnowledgeResult(
       {
         ...job,
         results: [
@@ -110,17 +115,48 @@ test('reads a chatbot JSON file from the output archive and skips logs', async (
           { type: 'output', index: 3, filename: 'outputs.zip', filesize: 30 }
         ]
       },
-      signer,
-      (name) => name.endsWith('/final_output.json')
+      signer
     )
-  ).resolves.toEqual([
-    {
-      filename: 'outputs/final_output.json',
-      content: '[{"id":"1","content":"A knowledge chunk"}]'
-    }
-  ])
+  ).resolves.toEqual({
+    filename: 'outputs/final_output.json',
+    content: '[{"id":"1","content":"A knowledge chunk"}]'
+  })
   expect(getNodeResult).toHaveBeenCalledTimes(1)
   expect(getNodeResult).toHaveBeenCalledWith(job.jobId, 3, signer)
+})
+
+test('matches the published Cameroon job and imports its Gazette text chunks', async () => {
+  const cameroonJob: ComputeJobMetaData = {
+    ...job,
+    algoDID:
+      'did:op:6d0341de8ad630b0bc50e380afcfec629e24f7d22ac017d5af2499f5c730531d',
+    inputDID: [
+      'did:op:78d187946861fdc17c85d9cf62163898b6dcc00977f3880c2e7c8da4250e453b'
+    ],
+    results: [
+      { type: 'output', index: 3, filename: 'outputs.zip', filesize: 50 }
+    ]
+  }
+  const zip = new JSZip()
+  const chunks =
+    '[{"id":"decree_general","content":"Gazette text","metadata":{"page":41}}]'
+  zip.file('outputs/text_chunks.json', chunks)
+  zip.file('outputs/unrelated.json', '{}')
+  const contents = await zip.generateAsync({ type: 'arraybuffer' })
+  jest.mocked(getNodeResult).mockResolvedValue({
+    arrayBuffer: async () => contents
+  } as Blob)
+
+  expect(
+    matchesUseCaseJob(
+      cameroonJob,
+      CAMEROON_CHATBOT_ALGO_DIDS,
+      CAMEROON_CHATBOT_DATASET_DIDS
+    )
+  ).toBe(true)
+  await expect(getChatbotKnowledgeResult(cameroonJob, signer)).resolves.toEqual(
+    { filename: 'outputs/text_chunks.json', content: chunks }
+  )
 })
 
 test('reports unavailable results without signing a request for a log', async () => {
