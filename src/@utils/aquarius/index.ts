@@ -351,7 +351,8 @@ function normalizeOceanNodeAsset(asset: Asset): Asset {
 
 async function queryOceanNodeAssets(
   nodeUrl: string,
-  cancelToken?: CancelToken
+  cancelToken?: CancelToken,
+  strict = false
 ): Promise<Asset[]> {
   try {
     const seen = new Set<string>()
@@ -362,6 +363,8 @@ async function queryOceanNodeAssets(
         { q: '*', filter_by: '', page },
         { cancelToken, timeout: 8000 }
       )
+      if (strict && !Array.isArray(response.data))
+        throw new Error('Invalid ClioX Node search response.')
       const groups = response.data || []
       for (const group of groups) {
         for (const hit of group.hits || []) {
@@ -381,11 +384,26 @@ async function queryOceanNodeAssets(
     }
     return assets
   } catch (error) {
-    if (axios.isCancel(error)) throw error
+    if (strict || axios.isCancel(error)) throw error
     // The legacy Aquarius result remains usable if Node is temporarily down.
     LoggerInstance.error(`Could not retrieve Node assets: ${error.message}`)
     return []
   }
+}
+
+export async function getOceanNodeAlgorithms(
+  cancelToken?: CancelToken
+): Promise<Asset[]> {
+  if (!clioxNodeUrl)
+    throw new Error('The ClioX metadata Node URL is not configured.')
+  const assets = await queryOceanNodeAssets(clioxNodeUrl, cancelToken, true)
+  return assets.filter(
+    (asset) =>
+      asset.chainId === CLIOX_NODE_CHAIN_ID &&
+      asset.metadata?.type === 'algorithm' &&
+      !asset.purgatory?.state &&
+      asset.services?.some((service) => service.type === 'compute')
+  )
 }
 
 export async function getOceanNodeAssets(

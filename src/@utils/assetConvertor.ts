@@ -17,7 +17,8 @@ export async function transformAssetToAssetSelection(
 
     if (
       asset?.stats?.price?.value >= 0 &&
-      normalizeUrl(algoService?.serviceEndpoint) ===
+      algoService?.serviceEndpoint &&
+      normalizeUrl(algoService.serviceEndpoint) ===
         normalizeUrl(datasetProviderEndpoint)
     ) {
       let selected = false
@@ -32,7 +33,7 @@ export async function transformAssetToAssetSelection(
         price: asset.stats.price.value,
         tokenSymbol: asset.stats.price.tokenSymbol,
         checked: selected,
-        symbol: asset.datatokens[0].symbol,
+        symbol: asset.datatokens?.[0]?.symbol || '',
         isAccountIdWhitelisted: isAddressWhitelisted(asset, accountId)
       }
       selected

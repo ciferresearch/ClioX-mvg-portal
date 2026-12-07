@@ -1,5 +1,11 @@
 import axios from 'axios'
-import { getAsset, getMarketplaceAsset, getOceanNodeAsset } from '.'
+import {
+  getAsset,
+  getMarketplaceAsset,
+  getOceanNodeAlgorithms,
+  getOceanNodeAsset
+} from '.'
+import { transformAssetToAssetSelection } from '../assetConvertor'
 
 jest.mock('axios')
 jest.mock('../../../app.config', () => ({
@@ -10,6 +16,69 @@ jest.mock('../../../app.config', () => ({
 }))
 const did = `did:op:${'a'.repeat(64)}`
 beforeEach(() => jest.clearAllMocks())
+
+test('lists Node algorithms and retains checked permissions for the same compute provider', async () => {
+  const endpoint = 'https://ocean-node.agrospai.udl.cat'
+  const document = {
+    id: did,
+    chainId: 11155420,
+    metadata: { type: 'algorithm', name: 'Enron algorithm' },
+    services: [{ type: 'compute', serviceEndpoint: endpoint }],
+    indexedMetadata: { stats: [{ prices: [{ price: '0' }] }] }
+  }
+  const another = (letter: string) => `did:op:${letter.repeat(64)}`
+  ;(axios.post as jest.Mock).mockResolvedValue({
+    data: [
+      {
+        hits: [
+          { document },
+          { document },
+          { document: { ...document, id: another('b'), chainId: 32456 } },
+          {
+            document: {
+              ...document,
+              id: another('c'),
+              metadata: { type: 'dataset' }
+            }
+          },
+          {
+            document: {
+              ...document,
+              id: another('d'),
+              services: [
+                { type: 'compute', serviceEndpoint: 'https://other.test' }
+              ]
+            }
+          }
+        ]
+      }
+    ]
+  })
+  const candidates = await getOceanNodeAlgorithms()
+  const trusted = {
+    did,
+    filesChecksum: 'files',
+    containerSectionChecksum: 'image'
+  }
+  const selection = await transformAssetToAssetSelection(
+    endpoint + '/',
+    candidates,
+    undefined,
+    [trusted]
+  )
+  expect(selection).toMatchObject([{ did, checked: true, price: 0 }])
+  expect(axios.post).toHaveBeenCalledTimes(1)
+  expect(axios.post).toHaveBeenCalledWith(
+    'https://node.cliox.org/api/aquarius/assets/metadata/query',
+    expect.any(Object),
+    expect.any(Object)
+  )
+})
+
+test('reports a Node search failure instead of showing an empty algorithm list', async () => {
+  ;(axios.post as jest.Mock).mockRejectedValue(new Error('Node unavailable'))
+  await expect(getOceanNodeAlgorithms()).rejects.toThrow('Node unavailable')
+})
 
 test('retrieves an exact DID from the configured ClioX Node', async () => {
   ;(axios.get as jest.Mock).mockResolvedValue({
