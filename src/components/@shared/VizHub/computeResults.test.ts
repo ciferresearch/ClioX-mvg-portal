@@ -3,6 +3,7 @@ import JSZip from 'jszip'
 import { getNodeJob, getNodeResult, OP_SEPOLIA } from '@utils/nodeCompute'
 import { matchesUseCaseJob } from '@utils/useCaseCompute'
 import { getChatbotKnowledgeResult } from '../Chatbot/knowledgeResult'
+import { CAMEROON_GAZETTE_ALGO_DIDS } from '../../CameroonGazette/_constants'
 import {
   CAMEROON_CHATBOT_ALGO_DIDS,
   CAMEROON_CHATBOT_DATASET_DIDS
@@ -169,4 +170,44 @@ test('reports unavailable results without signing a request for a log', async ()
     'No result files are available from the compute node.'
   )
   expect(getNodeResult).not.toHaveBeenCalled()
+})
+
+test('matches the published Cameroon Analysis job and reads its five visualization files', async () => {
+  const analysisJob: ComputeJobMetaData = {
+    ...job,
+    algoDID:
+      'did:op:02c11317d284ba0d3e72c05eebb27d5ced9719ad5b95dca51c5ca8ef8914990e',
+    results: [
+      { type: 'output', index: 3, filename: 'outputs.zip', filesize: 50 }
+    ]
+  }
+  const sentiment = [{ name: '0', values: [['1994-03-16T00:00:00Z', 1, []]] }]
+  const zip = new JSZip()
+  zip.file('outputs/document_summary.json', '{"totalDocuments":4}')
+  zip.file(
+    'outputs/wordcloud.json',
+    '{"wordCloudData":[{"value":"decree","count":4}]}'
+  )
+  zip.file('outputs/sentiment.json', JSON.stringify(sentiment))
+  zip.file('outputs/date_distribution.csv', 'time,count\n1994-03-16,4\n')
+  zip.file('outputs/email_distribution.csv', 'emails_per_day\n1\n')
+  const contents = await zip.generateAsync({ type: 'arraybuffer' })
+  jest.mocked(getNodeResult).mockResolvedValue({
+    arrayBuffer: async () => contents
+  } as Blob)
+
+  expect(matchesUseCaseJob(analysisJob, CAMEROON_GAZETTE_ALGO_DIDS)).toBe(true)
+  expect(
+    matchesUseCaseJob(
+      { ...analysisJob, algoDID: CAMEROON_CHATBOT_ALGO_DIDS[OP_SEPOLIA] },
+      CAMEROON_GAZETTE_ALGO_DIDS
+    )
+  ).toBe(false)
+  await expect(getVisualizationResults(analysisJob, signer)).resolves.toEqual([
+    { documentSummary: { totalDocuments: 4 } },
+    { wordcloud: { wordCloudData: [{ value: 'decree', count: 4 }] } },
+    { sentiment },
+    { dataDistribution: 'time,count\n1994-03-16,4\n' },
+    { emailDistribution: 'emails_per_day\n1\n' }
+  ])
 })
