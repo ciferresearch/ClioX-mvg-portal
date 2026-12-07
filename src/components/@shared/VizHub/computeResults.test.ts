@@ -53,6 +53,13 @@ test('only accepts a successful OP Sepolia job with both configured Enron DIDs',
     )
 
   expect(matches(job)).toBe(true)
+  expect(
+    matches({
+      ...job,
+      algoDID:
+        'did:op:1790f86fa4fef56cd81238839b832b3e5827ae2e96fee9cc3bd18d1af802d18f'
+    })
+  ).toBe(true)
   expect(matches({ ...job, status: 70 })).toBe(true)
   expect(matches({ ...job, inputDID: [] })).toBe(false)
   expect(matches({ ...job, algoDID: 'different-algorithm' })).toBe(false)
