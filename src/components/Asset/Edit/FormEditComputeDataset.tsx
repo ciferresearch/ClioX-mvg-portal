@@ -6,6 +6,7 @@ import stylesIndex from './index.module.css'
 import {
   generateBaseQuery,
   getFilterTerm,
+  getOceanNodeAlgorithms,
   queryMetadata
 } from '@utils/aquarius'
 import { useAsset } from '@context/Asset'
@@ -19,6 +20,7 @@ import { ComputeEditForm } from './_types'
 import content from '../../../../content/pages/editComputeDataset.json'
 import { getFieldContent } from '@utils/form'
 import { useAccount } from 'wagmi'
+import { CLIOX_NODE_CHAIN_ID } from '@utils/oceanNode'
 
 export default function FormEditComputeDataset(): ReactElement {
   const { asset } = useAsset()
@@ -27,6 +29,7 @@ export default function FormEditComputeDataset(): ReactElement {
   const newCancelToken = useCancelToken()
 
   const [allAlgorithms, setAllAlgorithms] = useState<AssetSelectionAsset[]>()
+  const [loadError, setLoadError] = useState(false)
 
   const getAlgorithmList = useCallback(
     async (
@@ -38,12 +41,18 @@ export default function FormEditComputeDataset(): ReactElement {
         filters: [getFilterTerm('metadata.type', 'algorithm')]
       } as BaseQueryParams
 
-      const query = generateBaseQuery(baseParams)
-      const queryResult = await queryMetadata(query, newCancelToken())
+      const cancelToken = newCancelToken()
+      const algorithms =
+        asset.chainId === CLIOX_NODE_CHAIN_ID
+          ? await getOceanNodeAlgorithms(cancelToken)
+          : (await queryMetadata(generateBaseQuery(baseParams), cancelToken))
+              ?.results
       const datasetComputeService = getServiceByName(asset, 'compute')
+      if (!algorithms || !datasetComputeService?.serviceEndpoint)
+        throw new Error('Could not load the eligible algorithms.')
       const algorithmSelectionList = await transformAssetToAssetSelection(
-        datasetComputeService?.serviceEndpoint,
-        queryResult?.results,
+        datasetComputeService.serviceEndpoint,
+        algorithms,
         accountId,
         publisherTrustedAlgorithms
       )
@@ -55,14 +64,22 @@ export default function FormEditComputeDataset(): ReactElement {
   useEffect(() => {
     if (!asset) return
 
-    const { publisherTrustedAlgorithms } = getServiceByName(
-      asset,
-      'compute'
-    ).compute
+    let active = true
+    setAllAlgorithms(undefined)
+    setLoadError(false)
+    const publisherTrustedAlgorithms = getServiceByName(asset, 'compute')
+      ?.compute?.publisherTrustedAlgorithms
 
-    getAlgorithmList(publisherTrustedAlgorithms).then((algorithms) => {
-      setAllAlgorithms(algorithms)
-    })
+    getAlgorithmList(publisherTrustedAlgorithms)
+      .then((algorithms) => {
+        if (active) setAllAlgorithms(algorithms)
+      })
+      .catch(() => {
+        if (active) setLoadError(true)
+      })
+    return () => {
+      active = false
+    }
   }, [asset, getAlgorithmList])
 
   return (
@@ -74,13 +91,20 @@ export default function FormEditComputeDataset(): ReactElement {
         </p>
       </header>
 
-      <Field
-        {...getFieldContent('publisherTrustedAlgorithms', content.form.data)}
-        component={Input}
-        name="publisherTrustedAlgorithms"
-        options={allAlgorithms}
-        disabled={values.allowAllPublishedAlgorithms}
-      />
+      {loadError ? (
+        <p role="alert">
+          Could not load algorithms. Reload this page before editing compute
+          permissions.
+        </p>
+      ) : (
+        <Field
+          {...getFieldContent('publisherTrustedAlgorithms', content.form.data)}
+          component={Input}
+          name="publisherTrustedAlgorithms"
+          options={allAlgorithms}
+          disabled={values.allowAllPublishedAlgorithms}
+        />
+      )}
 
       <Field
         {...getFieldContent('allowAllPublishedAlgorithms', content.form.data)}
@@ -92,7 +116,7 @@ export default function FormEditComputeDataset(): ReactElement {
         }
       />
 
-      <FormActions />
+      <FormActions disableSubmit={loadError || !allAlgorithms} />
     </Form>
   )
 }

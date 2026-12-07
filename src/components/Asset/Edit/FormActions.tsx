@@ -7,15 +7,17 @@ import Link from 'next/link'
 import { ComputeEditForm, MetadataEditForm } from './_types'
 
 export default function FormActions({
-  handleClick
+  handleClick,
+  disableSubmit
 }: {
   handleClick?: () => void
+  disableSubmit?: boolean
 }): ReactElement {
   const { isAssetNetwork, asset } = useAsset()
   const { isValid }: FormikContextType<MetadataEditForm | ComputeEditForm> =
     useFormikContext()
 
-  const isSubmitDisabled = !isValid || !isAssetNetwork
+  const isSubmitDisabled = disableSubmit || !isValid || !isAssetNetwork
 
   return (
     <footer className={styles.actions}>
