@@ -6,7 +6,8 @@ import { OP_SEPOLIA } from '@utils/nodeCompute'
  */
 export const TEXT_ANALYSIS_ALGO_DIDS: Record<number, string[]> = {
   [OP_SEPOLIA]: [
-    'did:op:cbc28a62a872e0c6a259befec693068733ca46dec5f2f6503403640e3e032811'
+    'did:op:cbc28a62a872e0c6a259befec693068733ca46dec5f2f6503403640e3e032811',
+    'did:op:1790f86fa4fef56cd81238839b832b3e5827ae2e96fee9cc3bd18d1af802d18f'
   ]
 }
 

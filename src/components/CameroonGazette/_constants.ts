@@ -1,12 +1,10 @@
 import type { UseCaseConfig } from '../@shared/VizHub/types'
 
-/**
- * Mapping of { chainId: useCaseAlgorithmDID }
- * TODO: Update with correct CameroonGazette algorithm DID
- */
-export const CAMEROON_GAZETTE_ALGO_DIDS = {
+export const CAMEROON_GAZETTE_ALGO_DIDS: Record<number, string> = {
   32456:
-    'did:op:81d57f431deebbd2e74561eac4875da42276afa3cbcf910d27ee8b2425193b0f'
+    'did:op:81d57f431deebbd2e74561eac4875da42276afa3cbcf910d27ee8b2425193b0f',
+  11155420:
+    'did:op:02c11317d284ba0d3e72c05eebb27d5ced9719ad5b95dca51c5ca8ef8914990e'
 }
 
 export const CAMEROON_GAZETTE_USECASE_NAME = 'cameroonGazette'
