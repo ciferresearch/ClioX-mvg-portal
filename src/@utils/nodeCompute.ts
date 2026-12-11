@@ -119,8 +119,11 @@ export const isNodeJobSuccessful = (
   [70, 71].includes(job.status) && job.terminationDetails?.exitCode === 0
 
 export class NodeHttpError extends Error {
-  constructor(public status: number, body: string) {
+  status: number
+
+  constructor(status: number, body: string) {
     super(`AgrospAI (${status}): ${body}`)
+    this.status = status
   }
 }
 
