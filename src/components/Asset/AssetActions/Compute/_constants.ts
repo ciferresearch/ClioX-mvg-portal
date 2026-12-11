@@ -62,7 +62,7 @@ export function getInitialValues(
       selectedAlgorithmAsset?.services[0].consumerParameters
     ),
     algoParams: getDefaultValues(
-      selectedAlgorithmAsset?.metadata?.algorithm.consumerParameters
+      selectedAlgorithmAsset?.metadata?.algorithm?.consumerParameters
     ),
     assetTermsAndConditions: !!assetTermsAndConditions,
     portalTermsAndConditions: !!portalTermsAndConditions

@@ -94,7 +94,12 @@ export interface NodePaidComputeQuote {
   payment: Payment
   assets: [NodeComputeAsset, NodeComputeAsset]
   orders: [OrderQuote, OrderQuote]
-  charges: { label: string; amount: string; symbol: string }[]
+  charges: {
+    assetDid?: string
+    label: string
+    amount: string
+    symbol: string
+  }[]
   deposit: Amount
   checkoutKey: string
 }
@@ -370,7 +375,10 @@ async function requestQuote(
   const charges = await Promise.all([
     ...orders.flatMap((order) =>
       [...totals(orderCosts(order))].map(([token, amount]) =>
-        display(order.name, { token, amount })
+        display(order.name, { token, amount }).then((charge) => ({
+          ...charge,
+          assetDid: order.input.documentId
+        }))
       )
     ),
     display('Maximum compute fee', { token, amount }),
@@ -467,7 +475,7 @@ function ensureOrderPrice(reviewed: OrderQuote, fresh: OrderQuote) {
   }
 }
 
-function ensurePrice(
+export function ensurePrice(
   reviewed: NodePaidComputeQuote,
   fresh: NodePaidComputeQuote
 ) {

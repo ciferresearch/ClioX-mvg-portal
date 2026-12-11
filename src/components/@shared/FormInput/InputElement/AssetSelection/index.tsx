@@ -90,12 +90,11 @@ export default function AssetSelection({
                   id={slugify(asset.did)}
                   className={styleClassesInput}
                   {...props}
-                  checked={selected && asset.did === selected}
-                  defaultChecked={asset.checked}
+                  {...(selected === undefined
+                    ? { defaultChecked: asset.checked }
+                    : { checked: asset.did === selected })}
                   disabled={
-                    disabled || isOnEditPage
-                      ? false
-                      : !asset.isAccountIdWhitelisted
+                    disabled || (!isOnEditPage && !asset.isAccountIdWhitelisted)
                   }
                   type={multiple ? 'checkbox' : 'radio'}
                   value={asset.did}

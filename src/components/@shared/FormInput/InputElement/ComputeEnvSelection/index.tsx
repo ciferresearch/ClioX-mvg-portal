@@ -42,13 +42,14 @@ export default function ComputeEnvSelection({
                 id={slugify(env.id)}
                 className={`${assetSelectionStyles.input} ${assetSelectionStyles.radio}`}
                 {...props}
-                checked={selected && env.id === selected}
+                disabled={disabled}
+                checked={env.id === selected}
                 type="radio"
                 value={env.id}
               />
               <label
                 className={assetSelectionStyles.label}
-                htmlFor={slugify(env.desc || env.id)}
+                htmlFor={slugify(env.id)}
                 title={env.desc || env.id}
               >
                 <h3 className={assetSelectionStyles.title}>
