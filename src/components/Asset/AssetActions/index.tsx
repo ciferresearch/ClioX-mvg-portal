@@ -189,6 +189,11 @@ export default function AssetActions({
       {asset.chainId === 11155420 ? (
         isCompute ? (
           <NodeCompute
+            key={asset.id}
+            file={fileMetadata}
+            fileIsLoading={fileIsLoading}
+            isAccountIdWhitelisted={isAccountIdWhitelisted}
+            dtBalance={dtBalance}
             asset={asset}
             accountId={accountIdToUse}
             signer={signerToUse}

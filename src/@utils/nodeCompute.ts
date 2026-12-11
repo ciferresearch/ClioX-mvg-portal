@@ -67,7 +67,12 @@ export interface NodeEnvironment {
   maxJobDuration?: number
   consumerAddress?: string
   resources?: NodeComputeResource[]
-  fees?: Record<string, { feeToken: string }[]>
+  fees?: Record<
+    string,
+    { feeToken: string; prices?: { id: string; price: number }[] }[]
+  >
+  priceMin?: number
+  currentJobs?: number
   free?: {
     maxJobs: number
     minJobDuration: number
